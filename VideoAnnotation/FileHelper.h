@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 
 // QML 使用的文件 / 路径辅助工具：
@@ -22,6 +23,9 @@ public:
 
     Q_INVOKABLE bool ensureDir(const QString &dirPath) const;
     Q_INVOKABLE bool fileExists(const QString &path) const;
+
+    // 列出目录下的所有图片文件，按文件名升序，返回 file:// URL 列表（供 QML Image 使用）
+    Q_INVOKABLE QStringList listImages(const QString &dirPath) const;
 
     Q_INVOKABLE QString defaultSnapshotDir() const;
     Q_INVOKABLE QString suggestSnapshotPath(const QString &videoSource,

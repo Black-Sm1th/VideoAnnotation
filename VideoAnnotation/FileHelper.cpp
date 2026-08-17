@@ -49,6 +49,41 @@ bool FileHelper::fileExists(const QString &path) const
     return !path.isEmpty() && QFileInfo::exists(path);
 }
 
+QStringList FileHelper::listImages(const QString &dirPath) const
+{
+    QStringList result;
+    if (dirPath.isEmpty()) {
+        return result;
+    }
+
+    QString localDir = dirPath;
+    if (localDir.startsWith(QStringLiteral("file:"))) {
+        localDir = QUrl(dirPath).toLocalFile();
+    }
+
+    QDir dir(localDir);
+    if (!dir.exists()) {
+        return result;
+    }
+
+    const QStringList filters{
+        QStringLiteral("*.png"), QStringLiteral("*.jpg"),
+        QStringLiteral("*.jpeg"), QStringLiteral("*.bmp"),
+        QStringLiteral("*.webp")
+    };
+    dir.setNameFilters(filters);
+    dir.setFilter(QDir::Files);
+    // 按文件名升序排序（分割结果通常以帧序号命名，保证时间顺序）
+    dir.setSorting(QDir::Name);
+
+    const QFileInfoList files = dir.entryInfoList();
+    result.reserve(files.size());
+    for (const QFileInfo &fi : files) {
+        result << QUrl::fromLocalFile(fi.absoluteFilePath()).toString();
+    }
+    return result;
+}
+
 QString FileHelper::defaultSnapshotDir() const
 {
     const QString picturesDir =

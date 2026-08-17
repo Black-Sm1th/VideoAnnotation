@@ -34,6 +34,17 @@ Column {
         brushToolSelect.currentIndex = brushIndex
         brushColorSelect.currentIndex = brushIndex
     }
+    // 当前画笔颜色
+    readonly property color currentBrushColor:
+        (brushIndex >= 0 && brushIndex < brushToolColors.length)
+            ? brushToolColors[brushIndex] : "#FFFFFF"
+
+    // 是否处于标注（涂画）模式，仅分析完成后可用
+    property bool annotateMode: false
+
+    // 图层显隐：AI 标注层（分割叠加图）与用户标注层（手绘）
+    property bool showAiLayer: true
+    property bool showUserLayer: true
 
     // 视频播放器，由共享库的 currentSource 驱动
     MediaPlayer {
@@ -55,6 +66,9 @@ Column {
         ignoreUnknownSignals: true
         function onCurrentSourceChanged() {
             if (!root.library) return
+            // 切换视频时清空标注并退出标注模式
+            root.annotateMode = false
+            annotationCanvas.clearAll()
             player.stop()
             if (root.library.currentSource && root.library.currentSource.length > 0) {
                 player.play()
@@ -102,6 +116,8 @@ Column {
                 Text {
                     anchors.left: parent.left
                     anchors.leftMargin: 12
+                    anchors.right: layerToggles.left
+                    anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     text: videoFrame.hasVideoSource && root.library
                           ? root.library.currentName : ""
@@ -109,7 +125,79 @@ Column {
                     font.family: "Alibaba PuHuiTi 3.0"
                     color: "#FFFFFF"
                     elide: Text.ElideMiddle
-                    width: parent.width - 24
+                }
+
+                // 右侧图层显隐开关：AI 标注层 / 用户标注层
+                Row {
+                    id: layerToggles
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 16
+                    height: parent.height
+                    visible: videoFrame.hasVideoSource
+
+                    // AI 标注层（分割叠加图）
+                    Item {
+                        height: parent.height
+                        width: aiRow.width
+                        Row {
+                            id: aiRow
+                            spacing: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            Image {
+                                anchors.verticalCenter: parent.verticalCenter
+                                source: root.showAiLayer ? "qrc:/images/eye.png" : "qrc:/images/eyeclose.png"
+                                width: 16
+                                height: 16
+                                fillMode: Image.PreserveAspectFit
+                                opacity: root.showAiLayer ? 1.0 : 0.5
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("AI标注层")
+                                font.pixelSize: 12
+                                font.family: "Alibaba PuHuiTi 3.0"
+                                color: root.showAiLayer ? "#FFFFFF" : "#78787A"
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.showAiLayer = !root.showAiLayer
+                        }
+                    }
+
+                    // 用户标注层（手绘标注）
+                    Item {
+                        height: parent.height
+                        width: userRow.width
+                        Row {
+                            id: userRow
+                            spacing: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            Image {
+                                anchors.verticalCenter: parent.verticalCenter
+                                source: root.showUserLayer ? "qrc:/images/eye.png" : "qrc:/images/eyeclose.png"
+                                width: 16
+                                height: 16
+                                fillMode: Image.PreserveAspectFit
+                                opacity: root.showUserLayer ? 1.0 : 0.5
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("用户标注层")
+                                font.pixelSize: 12
+                                font.family: "Alibaba PuHuiTi 3.0"
+                                color: root.showUserLayer ? "#FFFFFF" : "#78787A"
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.showUserLayer = !root.showUserLayer
+                        }
+                    }
                 }
             }
 
@@ -128,6 +216,118 @@ Column {
                     source: player
                     fillMode: VideoOutput.PreserveAspectFit
                     visible: videoFrame.hasVideoSource
+                }
+
+                // 分割结果叠加层：按播放进度在所有分割图间均匀切换
+                Image {
+                    id: segOverlay
+                    anchors.fill: videoOutput
+                    fillMode: Image.PreserveAspectFit
+                    opacity: 0.5
+                    asynchronous: true
+                    cache: false
+                    smooth: true
+
+                    property var frames: root.library ? root.library.currentFrames : []
+                    property int frameCount: frames ? frames.length : 0
+                    property int frameIndex: {
+                        if (frameCount <= 0 || player.duration <= 0)
+                            return 0
+                        var i = Math.floor(player.position / player.duration * frameCount)
+                        if (i < 0) i = 0
+                        if (i >= frameCount) i = frameCount - 1
+                        return i
+                    }
+
+                    visible: videoFrame.hasVideoSource && frameCount > 0 && root.showAiLayer
+                    source: frameCount > 0 ? frames[frameIndex] : ""
+                }
+
+                // 标注涂画层：分析完成并开启标注后，可按当前颜色自由绘制
+                // 标注与每一张分割图（帧）绑定，切换分割图时只显示对应帧的标注
+                Canvas {
+                    id: annotationCanvas
+                    anchors.fill: parent
+                    visible: videoFrame.hasVideoSource && root.showUserLayer
+
+                    // 按帧索引存储笔画：{ frameIndex: [ { color, width, points:[{x,y}] }, ... ] }
+                    property var strokesByFrame: ({})
+                    // 当前正在绘制的笔画
+                    property var current: null
+                    // 当前分割图帧索引（跟随播放进度）
+                    property int currentFrame: segOverlay.frameIndex
+
+                    // 切到另一张分割图时，丢弃未完成笔画并重绘对应帧标注
+                    onCurrentFrameChanged: {
+                        current = null
+                        requestPaint()
+                    }
+
+                    function framesStrokes() {
+                        return strokesByFrame[currentFrame] || []
+                    }
+
+                    function drawStroke(ctx, st) {
+                        if (!st || !st.points || st.points.length === 0)
+                            return
+                        ctx.strokeStyle = st.color
+                        ctx.lineWidth = st.width
+                        ctx.beginPath()
+                        ctx.moveTo(st.points[0].x, st.points[0].y)
+                        for (var i = 1; i < st.points.length; i++)
+                            ctx.lineTo(st.points[i].x, st.points[i].y)
+                        ctx.stroke()
+                    }
+
+                    function clearAll() {
+                        strokesByFrame = ({})
+                        current = null
+                        requestPaint()
+                    }
+
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.reset()
+                        ctx.lineCap = "round"
+                        ctx.lineJoin = "round"
+                        var list = framesStrokes()
+                        for (var s = 0; s < list.length; s++)
+                            drawStroke(ctx, list[s])
+                        drawStroke(ctx, current)
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: root.annotateMode
+                        hoverEnabled: false
+                        cursorShape: Qt.CrossCursor
+                        onPressed: {
+                            annotationCanvas.current = {
+                                color: String(root.currentBrushColor),
+                                width: 4,
+                                points: [{ x: mouse.x, y: mouse.y }]
+                            }
+                            annotationCanvas.requestPaint()
+                        }
+                        onPositionChanged: {
+                            if (annotationCanvas.current) {
+                                annotationCanvas.current.points.push({ x: mouse.x, y: mouse.y })
+                                annotationCanvas.requestPaint()
+                            }
+                        }
+                        onReleased: {
+                            if (annotationCanvas.current) {
+                                // 将完成的笔画归入当前帧
+                                var map = annotationCanvas.strokesByFrame
+                                var key = annotationCanvas.currentFrame
+                                if (!map[key]) map[key] = []
+                                map[key].push(annotationCanvas.current)
+                                annotationCanvas.strokesByFrame = map
+                                annotationCanvas.current = null
+                                annotationCanvas.requestPaint()
+                            }
+                        }
+                    }
                 }
 
                 // 占位提示
@@ -301,9 +501,11 @@ Column {
                 iconSource: "qrc:/images/edit.png"
                 width: 82
                 height: 32
-                text: "编辑"
-                backgroundColor: "#29FFFFFF"
+                text: root.annotateMode ? "标注中" : "编辑"
+                backgroundColor: root.annotateMode ? "#3C7EFF" : "#29FFFFFF"
                 textColor: "#FFFFFF"
+                enabled: root.library && root.library.currentAnalyzed
+                onClicked: root.annotateMode = !root.annotateMode
             }
             Row {
                 height: parent.height

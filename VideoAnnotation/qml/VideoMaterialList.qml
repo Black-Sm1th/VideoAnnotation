@@ -11,6 +11,9 @@ Column {
     // 注入的共享视频库（main.qml 中实例化的 VideoLibrary）
     property var library: null
 
+    // 点击“一键分析”时发出，由 main.qml 处理
+    signal analyzeRequested()
+
     height: parent.height
     width: parent.width
 
@@ -70,6 +73,7 @@ Column {
                 textColor: "#4080FF"
                 borderWidth: 1
                 borderColor: "#165DFF"
+                onClicked: root.analyzeRequested()
             }
         }
     }

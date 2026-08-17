@@ -30,6 +30,32 @@ QtObject {
     // 本次（自上次清空起）累计导入的视频条数，用于底部统计文案
     property int importedCount: 0
 
+    // ---- 一键分析结果（分割叠加帧） ----
+    // 以视频本地路径为键，保存该视频对应的分割图 URL 数组
+    property var framesByPath: ({})
+    // 版本号：framesByPath 内容变化时自增，用于触发 currentFrames 重新求值
+    property int framesRev: 0
+    // 是否正在分析
+    property bool analyzing: false
+
+    // 当前视频对应的分割帧（URL 数组），未分析则为空数组
+    readonly property var currentFrames: {
+        framesRev // 依赖：内容变化时重算
+        var p = currentPath
+        return (p && framesByPath[p]) ? framesByPath[p] : []
+    }
+    // 当前视频是否已完成分析
+    readonly property bool currentAnalyzed: currentFrames.length > 0
+
+    // 保存某个视频的分割帧
+    function setFrames(path, frames) {
+        if (!path) return
+        var m = framesByPath
+        m[path] = frames || []
+        framesByPath = m
+        framesRev += 1
+    }
+
     function _basename(path) {
         if (!path) return ""
         var s = String(path).replace(/\\/g, "/")
@@ -87,6 +113,8 @@ QtObject {
         videos.clear()
         currentIndex = -1
         importedCount = 0
+        framesByPath = ({})
+        framesRev += 1
     }
 
     function updateDuration(idx, ms) {
