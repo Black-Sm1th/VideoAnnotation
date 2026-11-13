@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/">
+        <file>fonts/AlibabaPuHuiTi-3-65-Medium.ttf</file>
+    </qresource>
+</RCC>

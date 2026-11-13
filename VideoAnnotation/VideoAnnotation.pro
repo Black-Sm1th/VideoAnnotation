@@ -13,7 +13,12 @@ MOC_DIR += .
 OBJECTS_DIR += debug
 UI_DIR += .
 RCC_DIR += .
-HEADERS += ./FileHelper.h
+HEADERS += ./FileHelper.h \
+           ./InferenceController.h
 SOURCES += ./main.cpp \
-           ./FileHelper.cpp
-RESOURCES += qml.qrc
+           ./FileHelper.cpp \
+           ./InferenceController.cpp
+RESOURCES += qml.qrc \
+            font_regular.qrc \
+            font_medium.qrc \
+            font_bold.qrc

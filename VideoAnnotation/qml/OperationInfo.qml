@@ -6,64 +6,80 @@ import QtQml 2.15
 Column {
     id: root
 
+    property var library: null
+
     height: parent.height
     width: parent.width
 
-    // 标注图例分组数据：每组包含标题、是否展开、条目（颜色 + 名称）
-    property var legendGroups: [
-        {
-            title: "背景和器械工具",
-            expanded: true,
-            items: [
-                { color: "#000000", name: "背景" },
-                { color: "#F53F3F", name: "抓取器" },
-                { color: "#FF5C26", name: "双极 bipolar" },
-                { color: "#FF7D00", name: "钩 hook" },
-                { color: "#FFAB00", name: "剪刀 scissors" },
-                { color: "#FFE03C", name: "夹子 clipper" },
-                { color: "#C6E83C", name: "冲洗器 irrigator" },
-                { color: "#FFB3C6", name: "纱布 gauze" }
-            ]
-        },
-        {
-            title: "解剖目标",
-            expanded: false,
-            items: [
-                { color: "#3491FA", name: "肝脏" },
-                { color: "#23C343", name: "胆囊" },
-                { color: "#722ED1", name: "胆总管" },
-                { color: "#F53F3F", name: "血管" }
-            ]
-        },
-        {
-            title: "动作指令",
-            expanded: false,
-            items: [
-                { color: "#3491FA", name: "抓取" },
-                { color: "#FF7D00", name: "切割" },
-                { color: "#23C343", name: "分离" },
-                { color: "#722ED1", name: "缝合" }
-            ]
-        },
-        {
-            title: "手术阶段",
-            expanded: false,
-            items: [
-                { color: "#3491FA", name: "术前规划" },
-                { color: "#FF7D00", name: "解剖暴露" },
-                { color: "#F53F3F", name: "切除" },
-                { color: "#23C343", name: "缝合关闭" }
-            ]
-        }
+    // Keep these IDs and colors aligned with the model's class_mapping.py.
+    readonly property var segmentationClasses: [
+        { id: 1, color: "#FF3333", name: "抓取器" },
+        { id: 2, color: "#FF6633", name: "双极 bipolar" },
+        { id: 3, color: "#FF9933", name: "钩 hook" },
+        { id: 4, color: "#FFBB33", name: "剪刀 scissors" },
+        { id: 5, color: "#FFEE33", name: "夹子 clipper" },
+        { id: 6, color: "#DDFF33", name: "冲洗器 irrigator" },
+        { id: 7, color: "#FFAEAE", name: "纱布 gauze" },
+        { id: 8, color: "#AAFF33", name: "胆囊" },
+        { id: 9, color: "#3399FF", name: "肝脏" },
+        { id: 10, color: "#9933FF", name: "标本袋" }
     ]
+    property var legendGroups: {
+        var data = root.library ? root.library.currentAnalysis : null
+        var rows = data && data.segmentationRows ? data.segmentationRows : []
+        var index = root.library ? root.library.activeFrameIndex : -1
+        var ids = index >= 0 && index < rows.length ? String(rows[index]).split(/\s+/) : []
+        var found = {}
+        for (var i = 0; i < ids.length; ++i) {
+            var id = Number(ids[i])
+            if (id > 0) found[id] = true
+        }
+        var items = []
+        for (var c = 0; c < segmentationClasses.length; ++c) {
+            var item = segmentationClasses[c]
+            if (found[item.id]) items.push(item)
+        }
+        if (data && items.length === 0)
+            items.push({ color: "#A0A0A0", name: "本帧无目标" })
+        else if (!data)
+            items.push({ color: "#A0A0A0", name: "等待分析" })
+        return [{ title: "本帧分割类别", expanded: true, items: items }]
+    }
 
     // 手术信息增强：键值对
-    property var surgeryInfo: [
-        { label: "手术阶段", value: "术前规划" },
-        { label: "手术时长(累计)", value: "00:02:13" },
-        { label: "关键器械", value: "电钩 / 超声刀" },
-        { label: "上传日期", value: "2026-04-20" }
-    ]
+    property var surgeryInfo: {
+        var data = root.library ? root.library.currentAnalysis : null
+        var index = root.library ? root.library.activeFrameIndex : 0
+        var phase = data && data.phaseRows && index < data.phaseRows.length
+                    ? data.phaseRows[index] : ""
+        var actionVector = data && data.actionRows && index < data.actionRows.length
+                           ? data.actionRows[index] : ""
+        var bits = actionVector ? actionVector.split(/\s+/) : []
+        var actionNames = ["抓取", "回缩", "凝血", "解剖", "切断", "夹闭", "冲洗", "填塞", "Idle"]
+        var actions = []
+        for (var i = 0; i < bits.length && i < actionNames.length; ++i) {
+            if (bits[i] === "1") actions.push(actionNames[i])
+        }
+        return [
+        { label: "手术阶段", value: phase !== "" ? "P" + phase : "等待分析" },
+        { label: "当前动作", value: actions.length ? actions.join(" / ") : (data ? "无" : "等待分析") },
+        { label: "结果帧", value: data ? (index + 1) + " / " + data.frames.length : "--" },
+        { label: "本帧分割", value: data && data.segmentationRows && data.segmentationRows[index]
+                                  ? (function() {
+                                      var ids = String(data.segmentationRows[index]).split(/\s+/)
+                                      var names = []
+                                      for (var i = 0; i < ids.length; ++i) {
+                                          var id = Number(ids[i])
+                                          for (var c = 0; c < root.segmentationClasses.length; ++c) {
+                                              if (root.segmentationClasses[c].id === id)
+                                                  names.push(root.segmentationClasses[c].name)
+                                          }
+                                      }
+                                      return names.length ? names.join(" / ") : "无目标"
+                                  })() : (data ? "无目标" : "等待分析") },
+        { label: "AI分析", value: data ? "分割 / 动作 / 阶段" : "等待分析" }
+        ]
+    }
 
     // 标题栏
     Row {
@@ -265,6 +281,22 @@ Column {
                                 font.pixelSize: 14
                                 color: "#FFFFFF"
                                 font.family: "Alibaba PuHuiTi 3.0"
+                            }
+                        }
+                    }
+
+                    Text {
+                        visible: root.library && root.library.currentAnalysis
+                        text: qsTr("打开本次分析结果文件夹")
+                        font.pixelSize: 13
+                        color: "#5794FF"
+                        font.family: "Alibaba PuHuiTi 3.0"
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (root.library && root.library.currentAnalysis)
+                                    fileHelper.openDir(root.library.currentAnalysis.resultDirectory)
                             }
                         }
                     }

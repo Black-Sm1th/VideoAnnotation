@@ -1,31 +1,34 @@
 import QtQuick 2.15
-import QtQuick.Window 2.15
 import QtQuick.Controls 2.15
-import QtQml 2.15
+import "./components"
 
 Column {
+    id: root
+    property var library: null
+
     height: parent.height
     width: parent.width
+
     Row {
         id: historyTitleRow
         width: parent.width
-        height: 62
+        height: 54
+        spacing: 8
         padding: 16
-        spacing: 6
         Image {
-            id: historyTitle
             source: "qrc:/images/clock.png"
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {
-            text: "历史记录"
+            text: qsTr("历史记录")
             font.weight: Font.Bold
-            font.pixelSize: 20
+            font.pixelSize: 18
             color: "#FFFFFF"
             font.family: "Alibaba PuHuiTi 3.0"
             anchors.verticalCenter: parent.verticalCenter
         }
     }
+
     ScrollView {
         id: historyListScrollView
         clip: true
@@ -33,54 +36,100 @@ Column {
         width: parent.width
         leftPadding: 16
         rightPadding: 16
-        bottomPadding: 16
-        ScrollBar.vertical.policy: ScrollBar.AlwaysOff
+        bottomPadding: 12
+        ScrollBar.vertical.policy: ScrollBar.AsNeeded
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
         Column {
-            width: parent.width - 32
+            id: historyItems
+            width: historyListScrollView.availableWidth
             spacing: 8
+
             Repeater {
-                model: 10
+                model: inferenceController ? inferenceController.analysisHistory : []
                 delegate: Rectangle {
-                    width: historyListScrollView.width - 32
-                    height: 64
-                    color: "#1A1A1A"
-                    radius: 10
+                    id: historyItem
+                    // analysisHistory is a QVariantList of QVariantMap values.
+                    // Qt Quick exposes each list entry through modelData rather
+                    // than creating one delegate role for every map key.
+                    property var entry: modelData
+
+                    width: historyItems.width
+                    height: 72
+                    radius: 9
+                    color: historyMouse.containsMouse ? "#292929" : "#1A1A1A"
+                    border.width: root.library &&
+                                  root.library.activeHistoryResultDirectory === entry.resultDirectory ? 1 : 0
+                    border.color: "#3C7EFF"
+
                     Column {
-                        spacing: 4
-                        padding: 12
-                        width: parent.width
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 5
                         Text {
-                            id: historyName
-                            text: qsTr("手术案例_001.mp4")
-                            font.pixelSize: 14
+                            width: parent.width
+                            text: historyItem.entry.videoName
+                            font.pixelSize: 13
                             font.family: "Alibaba PuHuiTi 3.0"
                             font.weight: Font.Bold
                             color: "#FFFFFF"
+                            elide: Text.ElideMiddle
                         }
-                        Row {
-                            height: 16
-                            spacing: 12
-                            Text {
-                                id: historyTime
-                                text: qsTr("45:23")
-                                font.pixelSize: 12
-                                font.family: "Alibaba PuHuiTi 3.0"
-                                anchors.verticalCenter: parent.verticalCenter
-                                color: "#78787A"
-                            }
-                            Text {
-                                id: historySize
-                                text: qsTr("1.2GB")
-                                font.pixelSize: 12
-                                font.family: "Alibaba PuHuiTi 3.0"
-                                anchors.verticalCenter: parent.verticalCenter
-                                color: "#78787A"
-                            }
+                        Text {
+                            width: parent.width
+                            text: qsTr("%1 帧 · %2 帧/秒 · %3")
+                                 .arg(historyItem.entry.frameCount)
+                                 .arg(Number(historyItem.entry.frameRate).toString())
+                                 .arg(Qt.formatDateTime(new Date(historyItem.entry.createdMs), "yyyy-MM-dd HH:mm"))
+                            font.pixelSize: 11
+                            font.family: "Alibaba PuHuiTi 3.0"
+                            color: "#8A8A8A"
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    MouseArea {
+                        id: historyMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (!root.library || !root.library.openHistoryItem(
+                                        historyItem.entry.videoPath, historyItem.entry.resultDirectory))
+                                historyUnavailableDialog.open()
                         }
                     }
                 }
             }
+
+            Label {
+                width: historyItems.width
+                visible: !inferenceController || inferenceController.analysisHistory.length === 0
+                text: qsTr("暂无历史记录")
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                font.pixelSize: 14
+                color: "#80FFFFFF"
+                topPadding: 14
+            }
+        }
+    }
+
+    Dialog {
+        id: historyUnavailableDialog
+        title: qsTr("视频不可用")
+        modal: true
+        anchors.centerIn: parent
+        header: DialogHeader { titleText: historyUnavailableDialog.title }
+        footer: DialogFooter {
+            showReject: false
+            onAccepted: historyUnavailableDialog.accept()
+        }
+        background: Rectangle { color: "#2A2A2B"; radius: 6; border.color: "#414143" }
+        Label {
+            text: qsTr("原视频可能已移动或删除，无法从历史记录打开。")
+            wrapMode: Text.WordWrap
+            color: "#E6E6E6"
         }
     }
 }

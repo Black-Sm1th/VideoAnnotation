@@ -1,6 +1,7 @@
 import QtQuick 2.9
 import QtQuick.Controls 2.2
 import QtGraphicalEffects 1.0
+import "qrc:/components" as Shared
 
 // 确认对话框组件
 Item {
@@ -14,16 +15,16 @@ Item {
     property string confirmText: qsTr("确定")
     property string cancelText: qsTr("取消")
     property color maskColor: "#80000000"
-    property color dialogBackgroundColor: "#FFFFFF"
-    property color titleColor: "#D9000000"
-    property color messageColor: "#8C000000"
+    property color dialogBackgroundColor: "#2A2A2B"
+    property color titleColor: "#F2F2F2"
+    property color messageColor: "#C8C8C8"
     property color confirmButtonColor: "#006BFF"
-    property color cancelButtonColor: "#F5F5F5"
+    property color cancelButtonColor: "#3A3A3C"
     property color confirmTextColor: "#FFFFFF"
-    property color cancelTextColor: "#73000000"
+    property color cancelTextColor: "#E0E0E0"
     property int dialogWidth: 400
-    property int dialogRadius: 12
-    property int recRadius: 0
+    property int dialogRadius: 6
+    property int recRadius: 6
     // 信号
     signal confirmed()
     signal cancelled()
@@ -57,7 +58,7 @@ Item {
     Rectangle {
         id: dialogContainer
         width: dialogWidth
-        height: 40 + messageText.height + titleText.height + 40 + 48
+        height: Math.min(confirmDialog.height - 40, Math.max(240, titleText.implicitHeight + Math.min(messageText.implicitHeight, confirmDialog.height * 0.55) + 128))
         radius: dialogRadius
         color: dialogBackgroundColor
         anchors.centerIn: parent
@@ -68,9 +69,10 @@ Item {
         
         // 轻微边框效果
         border.width: 1
-        border.color: "#E5E7EB"
+        border.color: "#414143"
         
         Column {
+            id: dialogContent
             anchors.fill: parent
             anchors.margins: 24
             spacing: 20
@@ -84,19 +86,29 @@ Item {
                 font.weight: Font.Medium
                 color: titleColor
                 width: parent.width
-                wrapMode: Text.WordWrap
+                wrapMode: Text.WrapAnywhere
             }
             
             // 消息内容
-            Text {
-                id: messageText
-                text: message
-                font.family: "Alibaba PuHuiTi 3.0"
-                font.pixelSize: 14
-                color: messageColor
+            Flickable {
+                id: messageFlickable
                 width: parent.width
-                wrapMode: Text.WordWrap
-                lineHeight: 1.4
+                height: Math.max(80, Math.min(messageText.implicitHeight, dialogContainer.height - titleText.implicitHeight - 128))
+                contentHeight: messageText.implicitHeight
+                clip: true
+                flickableDirection: Flickable.VerticalFlick
+                boundsBehavior: Flickable.StopAtBounds
+
+                Text {
+                    id: messageText
+                    width: messageFlickable.width
+                    text: message
+                    font.family: "Alibaba PuHuiTi 3.0"
+                    font.pixelSize: 14
+                    color: messageColor
+                    wrapMode: Text.WrapAnywhere
+                    lineHeight: 1.4
+                }
             }
             
             // 按钮区域
@@ -107,89 +119,37 @@ Item {
                 layoutDirection: Qt.RightToLeft
                 
                 // 确定按钮
-                Rectangle {
+                Shared.CustomButton {
                     id: confirmButton
-                    width: 80
-                    height: 40
-                    radius: 8
-                    color: confirmButtonPressed ? Qt.darker(confirmButtonColor, 1.1) : confirmButtonColor
-                    
-                    property bool confirmButtonPressed: false
-                    
-                    Text {
-                        anchors.centerIn: parent
-                        text: confirmText
-                        font.family: "Alibaba PuHuiTi 3.0"
-                        font.pixelSize: 14
-                        font.weight: Font.Medium
-                        color: confirmTextColor
-                    }
-                    
-                    MouseArea {
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        
-                        onPressed: confirmButton.confirmButtonPressed = true
-                        onReleased: confirmButton.confirmButtonPressed = false
-                        onExited: confirmButton.confirmButtonPressed = false
-                        
-                        onClicked: {
-                            confirmed()
-                            close()
-                        }
-                    }
-                    
-                    // 按钮颜色动画
-                    Behavior on color {
-                        ColorAnimation {
-                            duration: 150
-                            easing.type: Easing.OutQuad
-                        }
+                    buttonWidth: 84
+                    buttonHeight: 40
+                    text: confirmText
+                    fontSize: 14
+                    buttonRadius: 6
+                    borderWidth: 0
+                    backgroundColor: confirmButtonColor
+                    textColor: confirmTextColor
+                    onClicked: {
+                        confirmed()
+                        close()
                     }
                 }
                 
                 // 取消按钮
-                Rectangle {
+                Shared.CustomButton {
                     id: cancelButton
-                    width: 80
-                    height: 40
-                    radius: 8
-                    color: cancelButtonPressed ? Qt.darker(cancelButtonColor, 1.05) : cancelButtonColor
-                    border.width: 1
-                    border.color: "#E6EAF2"
-                    
-                    property bool cancelButtonPressed: false
-                    
-                    Text {
-                        anchors.centerIn: parent
-                        text: cancelText
-                        font.family: "Alibaba PuHuiTi 3.0"
-                        font.pixelSize: 14
-                        color: cancelTextColor
-                    }
-                    
-                    MouseArea {
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        
-                        onPressed: cancelButton.cancelButtonPressed = true
-                        onReleased: cancelButton.cancelButtonPressed = false
-                        onExited: cancelButton.cancelButtonPressed = false
-                        
-                        onClicked: {
-                            cancelled()
-                            close()
-                        }
-                    }
-                    
-                    // 按钮颜色动画
-                    Behavior on color {
-                        ColorAnimation {
-                            duration: 150
-                            easing.type: Easing.OutQuad
-                        }
+                    buttonWidth: 84
+                    buttonHeight: 40
+                    text: cancelText
+                    fontSize: 14
+                    buttonRadius: 6
+                    borderWidth: 1
+                    borderColor: "#4A4A4C"
+                    backgroundColor: cancelButtonColor
+                    textColor: cancelTextColor
+                    onClicked: {
+                        cancelled()
+                        close()
                     }
                 }
             }

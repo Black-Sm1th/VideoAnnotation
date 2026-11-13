@@ -8,18 +8,18 @@ Item {
     property var model: []
     property int currentIndex: 0
     property string currentText: model.length > 0 ? model[currentIndex] : ""
-    property color textColor: "#D9000000"
-    property color hoverColor: "#0A000000"
-    property color pressedColor: "#14000000"
-    property color popupBorderColor: "#14000000"
-    property color popupBackgroundColor: "#FFFFFF"
-    property color selectedItemColor: "#0A006BFF"
+    property color textColor: "#E6E6E6"
+    property color hoverColor: "#353535"
+    property color pressedColor: "#414143"
+    property color popupBorderColor: "#414143"
+    property color popupBackgroundColor: "#2A2A2B"
+    property color selectedItemColor: "#353A45"
     property int fontSize: 14
     property int dropdownRadius: 8
     property int itemHeight: 36
     property color borderColor: "transparent"
     property int borderWidth: 0
-    property color chevronColor: "#80000000"
+    property color chevronColor: "#B8B8B8"
     property int alignment: Qt.AlignHCenter
     property string icon: ""
     property int iconSize: 16
@@ -175,7 +175,7 @@ Item {
         onAboutToShow: y = calcY()
 
         background: Rectangle {
-            radius: root.dropdownRadius
+            radius: 6
             color: root.popupBackgroundColor
             border.color: root.popupBorderColor
             border.width: 1
@@ -203,7 +203,7 @@ Item {
                         color: itemMouse.pressed ? root.pressedColor
                              : index === root.currentIndex ? root.selectedItemColor
                              : itemMouse.containsMouse ? root.hoverColor
-                             : "transparent"
+                             : (index % 2 === 0 ? "#2A2A2B" : "#252526")
 
                         Behavior on color {
                             ColorAnimation { duration: 100 }

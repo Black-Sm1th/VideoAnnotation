@@ -32,18 +32,18 @@ Item {
                 property string messageType: model.type
                 property string messageText: model.text
                 
-                width: Math.max(320, messageContent.width + 60)
-                height: 56
-                radius: 8
+                width: Math.min(520, Math.max(160, messageBox.width - 40))
+                height: Math.max(56, toastText.implicitHeight + 24)
+                radius: 6
                 
                 // 根据类型设置颜色
                 color: {
                     switch(messageType) {
-                        case "success": return "#F0F9FF"
-                        case "error": return "#FEF2F2" 
-                        case "warning": return "#FFFBEB"
+                        case "success": return "#2A2A2B"
+                        case "error": return "#2A2A2B"
+                        case "warning": return "#2A2A2B"
                         case "info": 
-                        default: return "#F8F9FA"
+                        default: return "#2A2A2B"
                     }
                 }
                 
@@ -146,9 +146,9 @@ Item {
                 
                 Row {
                     id: messageContent
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.fill: parent
                     anchors.leftMargin: 16
+                    anchors.rightMargin: 16
                     spacing: 12
                     
                     // 图标
@@ -189,18 +189,15 @@ Item {
                     // 消息文本
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: messageText
+                        id: toastText
+                        width: messageContent.width - 20 - messageContent.spacing
+                        text: messageRoot.messageText
                         font.pixelSize: 14
-                        color: "#D9000000"
+                        color: "#E6E6E6"
                         font.family: "Alibaba PuHuiTi 3.0"
-                        wrapMode: Text.WordWrap
-                        
-                        // 限制最大宽度
-                        Component.onCompleted: {
-                            if (contentWidth > 300) {
-                                width = 300
-                            }
-                        }
+                        wrapMode: Text.WrapAnywhere
+                        maximumLineCount: 8
+                        elide: Text.ElideRight
                     }
                 }
                 

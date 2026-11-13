@@ -29,10 +29,25 @@
     <ClCompile Include="FileHelper.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="InferenceController.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <QtMoc Include="FileHelper.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <QtMoc Include="InferenceController.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
     <QtRcc Include="qml.qrc">
+      <Filter>Resource Files</Filter>
+    </QtRcc>
+    <QtRcc Include="font_regular.qrc">
+      <Filter>Resource Files</Filter>
+    </QtRcc>
+    <QtRcc Include="font_medium.qrc">
+      <Filter>Resource Files</Filter>
+    </QtRcc>
+    <QtRcc Include="font_bold.qrc">
       <Filter>Resource Files</Filter>
     </QtRcc>
     <None Include="main.qml">

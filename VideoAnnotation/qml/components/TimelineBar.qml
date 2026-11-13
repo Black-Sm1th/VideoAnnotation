@@ -19,8 +19,8 @@ Item {
     property color playheadColor: "#FFFFFF"
     property color playedColor: "#3C7EFF"
 
-    // 主刻度间隔（毫秒），默认 10s 一个带文字的主刻度，并在中间各放 1 个小刻度
-    property real majorIntervalMs: 10000
+    // 根据可见宽度和视频时长自动调整刻度间距，确保时间标签不会堆叠。
+    property real majorIntervalMs: _calculateMajorInterval(duration, trackArea.width)
 
     // 用户拖动时不被外部 position 打断
     property bool _userDragging: false
@@ -48,6 +48,20 @@ Item {
         if (trackArea.width <= 0 || duration <= 0) return 0
         var ratio = Math.max(0, Math.min(1, x / trackArea.width))
         return ratio * duration
+    }
+
+    function _calculateMajorInterval(durationMs, widthPx) {
+        if (durationMs <= 0 || widthPx <= 0) return 10000
+
+        // Leave roughly 85 px between labels. Round upward to familiar 1/2/5
+        // intervals so both short and multi-hour videos get a readable scale.
+        var targetInterval = durationMs / Math.max(1, Math.floor(widthPx / 85))
+        var magnitude = Math.pow(10, Math.floor(Math.log(targetInterval) / Math.LN10))
+        var normalized = targetInterval / magnitude
+        var niceInterval = normalized <= 1 ? 1
+                         : normalized <= 2 ? 2
+                         : normalized <= 5 ? 5 : 10
+        return niceInterval * magnitude
     }
 
     function _formatTime(ms) {
@@ -109,7 +123,8 @@ Item {
 
                 var dur = root.duration
                 var major = root.majorIntervalMs
-                var minor = major / 2  // 主刻度之间再加一个小刻度
+                var majorSpacing = (major / dur) * width
+                var minor = majorSpacing >= 60 ? major / 2 : 0
 
                 // 即使没有视频也画一条基准线，呈现样式
                 var baseY = Math.floor(height * 0.55) + 0.5
@@ -126,15 +141,17 @@ Item {
                 ctx.textAlign = "center"
                 ctx.textBaseline = "top"
 
-                // 先画小刻度
-                ctx.strokeStyle = root.tickColor
-                ctx.lineWidth = 1
-                for (var t1 = 0; t1 <= dur + 0.5; t1 += minor) {
-                    var x1 = (t1 / dur) * width
-                    ctx.beginPath()
-                    ctx.moveTo(x1 + 0.5, baseY - 4)
-                    ctx.lineTo(x1 + 0.5, baseY + 4)
-                    ctx.stroke()
+                // 只有空间足够时才添加小刻度，避免长视频的刻线过密。
+                if (minor > 0) {
+                    ctx.strokeStyle = root.tickColor
+                    ctx.lineWidth = 1
+                    for (var t1 = 0; t1 <= dur + 0.5; t1 += minor) {
+                        var x1 = (t1 / dur) * width
+                        ctx.beginPath()
+                        ctx.moveTo(x1 + 0.5, baseY - 4)
+                        ctx.lineTo(x1 + 0.5, baseY + 4)
+                        ctx.stroke()
+                    }
                 }
 
                 // 再画主刻度（更长 + 时间标签）

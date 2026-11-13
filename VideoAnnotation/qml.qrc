@@ -3,7 +3,12 @@
         <file>qml/main.qml</file>
         <file>qml/VideoPlayerPage.qml</file>
         <file>qml/components/ConfirmDialog.qml</file>
+        <file>qml/components/DialogFooter.qml</file>
+        <file>qml/components/DialogHeader.qml</file>
+        <file>qml/components/qmldir</file>
         <file>qml/components/CustomButton.qml</file>
+        <file alias="components/qmldir">qml/components/qmldir</file>
+        <file alias="components/CustomButton.qml">qml/components/CustomButton.qml</file>
         <file>qml/components/DatePicker.qml</file>
         <file>qml/components/LoadingDialog.qml</file>
         <file>qml/components/MessageBox.qml</file>
@@ -12,9 +17,6 @@
         <file>qml/components/TabSwitcher.qml</file>
         <file>images/titileIcon.png</file>
         <file>qml/VideoMaterialList.qml</file>
-        <file>fonts/AlibabaPuHuiTi-3-55-Regular.ttf</file>
-        <file>fonts/AlibabaPuHuiTi-3-65-Medium.ttf</file>
-        <file>fonts/AlibabaPuHuiTi-3-85-Bold.ttf</file>
         <file>qml/HistoryList.qml</file>
         <file>images/magic.png</file>
         <file>images/upload.png</file>
@@ -25,8 +27,6 @@
         <file>qml/VideoPlayer.qml</file>
         <file>images/videoEmpty.png</file>
         <file>images/edit.png</file>
-        <file>images/eye.png</file>
-        <file>images/eyeclose.png</file>
         <file>qml/components/DropdownSelect.qml</file>
         <file>qml/components/ColorPickerSelect.qml</file>
         <file>qml/VideoLibrary.qml</file>

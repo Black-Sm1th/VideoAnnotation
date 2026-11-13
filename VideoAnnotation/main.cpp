@@ -3,6 +3,7 @@
 #include <QQmlContext>
 #include <QFontDatabase>
 #include "FileHelper.h"
+#include "InferenceController.h"
 
 int main(int argc, char *argv[])
 {
@@ -21,7 +22,10 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
 
     FileHelper fileHelper;
+    InferenceController inferenceController;
     engine.rootContext()->setContextProperty(QStringLiteral("fileHelper"), &fileHelper);
+    engine.rootContext()->setContextProperty(QStringLiteral("inferenceController"),
+                                             &inferenceController);
 
     int fontId1 = QFontDatabase::addApplicationFont(":/fonts/AlibabaPuHuiTi-3-55-Regular.ttf");
     int fontId2 = QFontDatabase::addApplicationFont(":/fonts/AlibabaPuHuiTi-3-65-Medium.ttf");

@@ -15,10 +15,10 @@ Rectangle {
     // 可配置属性
     property int dropdownWidth: 110
     property int dropdownHeight: 29
-    property color backgroundColor: "#FFFFFF"
-    property color borderColor: "#0F000000"
-    property color hoverColor: "#F8FAFF"
-    property color selectedColor: "#F0F7FF"
+    property color backgroundColor: "#2A2A2B"
+    property color borderColor: "#414143"
+    property color hoverColor: "#353535"
+    property color selectedColor: "#353A45"
     property string placeholderText: qsTr("日期")
     property bool hasSelection: false
     property date selectedDate: new Date()
@@ -52,7 +52,7 @@ Rectangle {
             text: currentText
             font.family: "Alibaba PuHuiTi 3.0"
             font.pixelSize: 14
-            color: "#D9000000"
+            color: "#E6E6E6"
             anchors.verticalCenter: parent.verticalCenter
             elide: Text.ElideRight
             width: parent.width
@@ -127,9 +127,9 @@ Rectangle {
         
         background: Rectangle {
             color: backgroundColor
-            border.color: "#0F000000"
+            border.color: "#414143"
             border.width: 1
-            radius: 8
+            radius: 6
         }
         
         Column {
@@ -146,7 +146,7 @@ Rectangle {
                     font.family: "Alibaba PuHuiTi 3.0"
                     font.pixelSize: 14
                     font.weight: Font.Medium
-                    color: "#D9000000"
+                    color: "#E6E6E6"
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 
@@ -176,7 +176,7 @@ Rectangle {
             Rectangle {
                 width: parent.width
                 height: 1
-                color: "#F0F0F0"
+                    color: "#353535"
             }
             
             // 年月选择器
@@ -188,10 +188,10 @@ Rectangle {
                 Rectangle {
                     width: (parent.width - 8) / 2
                     height: 32
-                    border.color: "#E6EAF2"
+                    border.color: "#4A4A4C"
                     border.width: 1
                     radius: 4
-                    color: "#FFFFFF"
+                    color: "#202021"
                     
                     Row {
                         anchors.centerIn: parent
@@ -203,8 +203,8 @@ Rectangle {
                             text: "<"
                             backgroundColor: "transparent"
                             borderColor: "transparent"
-                            textColor: "#40000000"
-                            hoverTextColor: "#73000000"
+                            textColor: "#B8B8B8"
+                            hoverTextColor: "#FFFFFF"
                             fontSize: 12
                             buttonRadius: 2
                             
@@ -219,7 +219,7 @@ Rectangle {
                             text: calendar.currentYear
                             font.family: "Alibaba PuHuiTi 3.0"
                             font.pixelSize: 12
-                            color: "#D9000000"
+                            color: "#E6E6E6"
                             width: 30
                             horizontalAlignment: Text.AlignHCenter
                             anchors.verticalCenter: parent.verticalCenter
@@ -231,8 +231,8 @@ Rectangle {
                             text: ">"
                             backgroundColor: "transparent"
                             borderColor: "transparent"
-                            textColor: "#40000000"
-                            hoverTextColor: "#73000000"
+                            textColor: "#B8B8B8"
+                            hoverTextColor: "#FFFFFF"
                             fontSize: 12
                             buttonRadius: 2
                             
@@ -248,10 +248,10 @@ Rectangle {
                 Rectangle {
                     width: (parent.width - 8) / 2
                     height: 32
-                    border.color: "#E6EAF2"
+                    border.color: "#4A4A4C"
                     border.width: 1
                     radius: 4
-                    color: "#FFFFFF"
+                    color: "#202021"
                     
                     Row {
                         anchors.centerIn: parent
@@ -263,8 +263,8 @@ Rectangle {
                             text: "<"
                             backgroundColor: "transparent"
                             borderColor: "transparent"
-                            textColor: "#40000000"
-                            hoverTextColor: "#73000000"
+                            textColor: "#B8B8B8"
+                            hoverTextColor: "#FFFFFF"
                             fontSize: 12
                             buttonRadius: 2
                             
@@ -284,7 +284,7 @@ Rectangle {
                             text: calendar.currentMonth + qsTr("月")
                             font.family: "Alibaba PuHuiTi 3.0"
                             font.pixelSize: 12
-                            color: "#D9000000"
+                            color: "#E6E6E6"
                             width: 30
                             horizontalAlignment: Text.AlignHCenter
                             anchors.verticalCenter: parent.verticalCenter
@@ -296,8 +296,8 @@ Rectangle {
                             text: ">"
                             backgroundColor: "transparent"
                             borderColor: "transparent"
-                            textColor: "#40000000"
-                            hoverTextColor: "#73000000"
+                            textColor: "#B8B8B8"
+                            hoverTextColor: "#FFFFFF"
                             fontSize: 12
                             buttonRadius: 2
                             
@@ -334,7 +334,7 @@ Rectangle {
                             font.family: "Alibaba PuHuiTi 3.0"
                             font.pixelSize: 11
                             font.weight: Font.Medium
-                            color: "#73000000"
+                            color: "#A0A0A0"
                             anchors.centerIn: parent
                         }
                     }
@@ -413,7 +413,7 @@ Rectangle {
                         color: {
                             if (!modelData.isCurrentMonth) return "transparent"
                             if (modelData.day === calendar.selectedDay && modelData.month === calendar.currentMonth && modelData.year === calendar.currentYear) return "#006BFF"
-                            if (dayMouseArea.containsMouse) return "#ECF3FF"
+                            if (dayMouseArea.containsMouse) return "#353535"
                             return "transparent"
                         }
                         radius: 3
@@ -423,9 +423,9 @@ Rectangle {
                             font.family: "Alibaba PuHuiTi 3.0"
                             font.pixelSize: 12
                             color: {
-                                if (!modelData.isCurrentMonth) return "#40000000"
+                            if (!modelData.isCurrentMonth) return "#666666"
                                 if (modelData.day === calendar.selectedDay && modelData.month === calendar.currentMonth && modelData.year === calendar.currentYear) return "#FFFFFF"
-                                return "#D9000000"
+                            return "#E6E6E6"
                             }
                             anchors.centerIn: parent
                         }

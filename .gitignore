@@ -1,4 +1,7 @@
 ﻿/.vs
 /VideoAnnotation/build
 /VideoAnnotation/x64
+/VideoAnnotation/VideoAnnotation/x64/
 /x64
+/dist
+/build-verify

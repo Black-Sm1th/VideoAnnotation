@@ -12,12 +12,12 @@ Item {
     // 可配置属性
     property string message: qsTr("正在加载...")
     property color maskColor: "#80000000"
-    property color dialogBackgroundColor: "#FFFFFF"
-    property color textColor: "#D9000000"
+    property color dialogBackgroundColor: "#2A2A2B"
+    property color textColor: "#E6E6E6"
     property color iconColor: "#006BFF"
     property int dialogWidth: 300
     property int dialogHeight: 120
-    property int dialogRadius: 12
+    property int dialogRadius: 6
     property bool autoHide: false
     property int autoHideDelay: 3000
     
@@ -38,7 +38,7 @@ Item {
         anchors.fill: parent
         color: maskColor
         opacity: 0
-        radius: 20
+        radius: 0
         // 遮罩淡入动画
         Behavior on opacity {
             NumberAnimation {
@@ -52,7 +52,7 @@ Item {
     Rectangle {
         id: dialogContainer
         width: dialogWidth
-        height: dialogHeight
+        height: Math.max(dialogHeight, messageText.implicitHeight + 84)
         radius: dialogRadius
         color: dialogBackgroundColor
         anchors.centerIn: parent
@@ -63,7 +63,7 @@ Item {
         
         // 轻微边框效果
         border.width: 1
-        border.color: "#E5E7EB"
+        border.color: "#414143"
         
         // 投影效果
         layer.enabled: true
@@ -81,15 +81,12 @@ Item {
             spacing: 20
             
             // 加载图标
-            AnimatedImage {
+            BusyIndicator {
                 id: loadingIcon
                 width: 32
                 height: 32
                 anchors.horizontalCenter: parent.horizontalCenter
-                source: "qrc:/gif/loading.gif"
-                playing: loadingDialog.visible
-                fillMode: Image.PreserveAspectFit
-                smooth: true
+                running: loadingDialog.visible
             }
             
             // 提示文字
@@ -101,8 +98,9 @@ Item {
                 color: textColor
                 anchors.horizontalCenter: parent.horizontalCenter
                 horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
                 width: dialogWidth - 40
+                wrapMode: Text.WrapAnywhere
+                lineHeight: 1.3
             }
         }
     }
@@ -189,6 +187,8 @@ Item {
         if (loadingMessage) {
             message = loadingMessage
         }
+        hideAnimation.stop()
+        showAnimation.stop()
         loadingDialog.visible = true
         showAnimation.start()
     }
@@ -201,5 +201,12 @@ Item {
     // 更新消息
     function updateMessage(newMessage) {
         message = newMessage
+        // A user may switch to another video while a previous overlay is fading
+        // out. Keep the dialog visible if the newly selected video is also busy.
+        hideAnimation.stop()
+        loadingDialog.visible = true
+        maskBackground.opacity = 1
+        dialogContainer.opacity = 1
+        dialogContainer.scale = 1
     }
 }
