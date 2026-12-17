@@ -54,7 +54,7 @@ Rectangle {
                     anchors.centerIn: parent
                     text: modelData
                     font.family: "Alibaba PuHuiTi 3.0"
-                    font.pixelSize: 14
+                    font.pixelSize: 16
                     color: root.currentIndex === index ? "#D9000000" : "#73000000"
                 }
                 

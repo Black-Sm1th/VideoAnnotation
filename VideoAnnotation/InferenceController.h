@@ -45,6 +45,7 @@ public:
     Q_INVOKABLE bool start(const QString &videoPath);
     Q_INVOKABLE bool loadExistingAnalysis(const QString &videoPath);
     Q_INVOKABLE QVariantList analysisHistory() const;
+    Q_INVOKABLE QString deleteAnalysisHistory(const QString &resultDirectory);
     Q_INVOKABLE bool loadAnalysisResult(const QString &videoPath, const QString &resultDirectory);
     Q_INVOKABLE void cancel();
 
@@ -57,6 +58,7 @@ signals:
     void ffprobeExecutableChanged();
     void frameRateChanged();
     void analysisHistoryChanged();
+    void historyCleanupFailed(const QString &directory);
     void activeJobCountChanged();
     void taskStatusChanged(const QString &videoPath, const QString &status);
     void analysisLoadFailed(const QString &message);
@@ -66,7 +68,8 @@ signals:
                             const QStringList &segmentationRows,
                             const QStringList &actionRows,
                             const QStringList &phaseRows,
-                            const QString &resultDirectory);
+                            const QString &resultDirectory,
+                            const QStringList &actionNames);
     void inferenceFailed(const QString &message);
     void existingAnalysisLoaded(const QString &videoPath,
                                 const QStringList &frameUrls,
@@ -74,7 +77,8 @@ signals:
                                 const QStringList &segmentationRows,
                                 const QStringList &actionRows,
                                 const QStringList &phaseRows,
-                                const QString &resultDirectory);
+                                const QString &resultDirectory,
+                                const QStringList &actionNames);
     void resultFolderReady(const QString &resultDirectory,
                            const QString &previewUrl,
                            int frameCount,
@@ -92,7 +96,7 @@ private slots:
     void handleProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
 
 private:
-    enum Stage { Idle, ProbingVideo, ExtractingFrames, RunningInference };
+    enum Stage { Idle, ExtractingFrames, RunningInference };
 
     bool validateModelRoot(QString *errorMessage) const;
     QString resolveExecutable(const QString &configured, const QString &fallbackName) const;
@@ -122,17 +126,17 @@ private:
     QString m_videoPath;
     QString m_pythonPath;
     QString m_ffmpegPath;
-    QString m_ffprobePath;
     QString m_modelValidationError;
     QString m_inputRoot;
     QString m_outputRoot;
     QString m_workPath;
     QByteArray m_log;
-    QByteArray m_probeOutput;
+    QByteArray m_extractionOutput;
+    QList<double> m_extractedPts;
     QStringList m_timestampsMs;
-    double m_lastSelectedElapsedSeconds = -1.0;
     QTemporaryDir *m_workDir = nullptr;
     QList<QPointer<QThread>> m_analysisLoadThreads;
+    QList<QPointer<QThread>> m_historyCleanupThreads;
     quint64 m_analysisLoadRequestId = 0;
     bool m_isWorker = false;
     QString m_jobVideoPath;

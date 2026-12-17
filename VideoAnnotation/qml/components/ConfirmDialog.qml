@@ -82,7 +82,7 @@ Item {
                 id: titleText
                 text: title
                 font.family: "Alibaba PuHuiTi 3.0"
-                font.pixelSize: 18
+                font.pixelSize: 20
                 font.weight: Font.Medium
                 color: titleColor
                 width: parent.width
@@ -104,7 +104,7 @@ Item {
                     width: messageFlickable.width
                     text: message
                     font.family: "Alibaba PuHuiTi 3.0"
-                    font.pixelSize: 14
+                    font.pixelSize: 16
                     color: messageColor
                     wrapMode: Text.WrapAnywhere
                     lineHeight: 1.4
@@ -124,7 +124,7 @@ Item {
                     buttonWidth: 84
                     buttonHeight: 40
                     text: confirmText
-                    fontSize: 14
+                    fontSize: 16
                     buttonRadius: 6
                     borderWidth: 0
                     backgroundColor: confirmButtonColor
@@ -141,7 +141,7 @@ Item {
                     buttonWidth: 84
                     buttonHeight: 40
                     text: cancelText
-                    fontSize: 14
+                    fontSize: 16
                     buttonRadius: 6
                     borderWidth: 1
                     borderColor: "#4A4A4C"

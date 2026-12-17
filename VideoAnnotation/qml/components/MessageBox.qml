@@ -172,7 +172,7 @@ Item {
                         Text {
                             anchors.centerIn: parent
                             color: "white"
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             font.bold: true
                             text: {
                                 switch(messageType) {
@@ -192,7 +192,7 @@ Item {
                         id: toastText
                         width: messageContent.width - 20 - messageContent.spacing
                         text: messageRoot.messageText
-                        font.pixelSize: 14
+                        font.pixelSize: 16
                         color: "#E6E6E6"
                         font.family: "Alibaba PuHuiTi 3.0"
                         wrapMode: Text.WrapAnywhere

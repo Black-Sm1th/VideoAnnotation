@@ -2,11 +2,13 @@ import QtQuick 2.15
 import QtQuick.Window 2.15
 import QtQuick.Controls 2.15
 import QtQml 2.15
+import "./components"
 
 Column {
     id: root
 
     property var library: null
+    signal editFrameRequested(string kind, Item anchor)
 
     height: parent.height
     width: parent.width
@@ -46,23 +48,10 @@ Column {
         return [{ title: "本帧分割类别", expanded: true, items: items }]
     }
 
-    // 手术信息增强：键值对
     property var surgeryInfo: {
         var data = root.library ? root.library.currentAnalysis : null
         var index = root.library ? root.library.activeFrameIndex : 0
-        var phase = data && data.phaseRows && index < data.phaseRows.length
-                    ? data.phaseRows[index] : ""
-        var actionVector = data && data.actionRows && index < data.actionRows.length
-                           ? data.actionRows[index] : ""
-        var bits = actionVector ? actionVector.split(/\s+/) : []
-        var actionNames = ["抓取", "回缩", "凝血", "解剖", "切断", "夹闭", "冲洗", "填塞", "Idle"]
-        var actions = []
-        for (var i = 0; i < bits.length && i < actionNames.length; ++i) {
-            if (bits[i] === "1") actions.push(actionNames[i])
-        }
         return [
-        { label: "手术阶段", value: phase !== "" ? "P" + phase : "等待分析" },
-        { label: "当前动作", value: actions.length ? actions.join(" / ") : (data ? "无" : "等待分析") },
         { label: "结果帧", value: data ? (index + 1) + " / " + data.frames.length : "--" },
         { label: "本帧分割", value: data && data.segmentationRows && data.segmentationRows[index]
                                   ? (function() {
@@ -101,7 +90,7 @@ Column {
                 anchors.centerIn: parent
                 text: "i"
                 color: "#9A9A9A"
-                font.pixelSize: 12
+                font.pixelSize: 14
                 font.weight: Font.Bold
                 font.family: "Alibaba PuHuiTi 3.0"
             }
@@ -109,7 +98,7 @@ Column {
         Text {
             text: "操作信息"
             font.weight: Font.Bold
-            font.pixelSize: 20
+            font.pixelSize: 22
             color: "#FFFFFF"
             font.family: "Alibaba PuHuiTi 3.0"
             anchors.verticalCenter: parent.verticalCenter
@@ -147,7 +136,7 @@ Column {
 
                     Text {
                         text: "标注图例"
-                        font.pixelSize: 16
+                        font.pixelSize: 18
                         font.weight: Font.Bold
                         color: "#FFFFFF"
                         font.family: "Alibaba PuHuiTi 3.0"
@@ -172,7 +161,7 @@ Column {
                                     anchors.left: parent.left
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.title
-                                    font.pixelSize: 14
+                                    font.pixelSize: 16
                                     color: "#C9C9C9"
                                     font.family: "Alibaba PuHuiTi 3.0"
                                 }
@@ -229,7 +218,7 @@ Column {
                                         }
                                         Text {
                                             text: modelData.name
-                                            font.pixelSize: 14
+                                            font.pixelSize: 16
                                             color: "#FFFFFF"
                                             font.family: "Alibaba PuHuiTi 3.0"
                                             anchors.right: parent.right
@@ -259,10 +248,50 @@ Column {
 
                     Text {
                         text: "手术信息增强"
-                        font.pixelSize: 16
+                        font.pixelSize: 18
                         font.weight: Font.Bold
                         color: "#FFFFFF"
                         font.family: "Alibaba PuHuiTi 3.0"
+                    }
+
+                    Repeater {
+                        model: ["phase", "action"]
+                        delegate: Column {
+                            width: infoColumn.width
+                            spacing: 4
+                            Item {
+                                width: parent.width
+                                height: 28
+                                Text {
+                                    id: fieldLabel
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData === "phase" ? "手术阶段" : "当前动作"
+                                    font.pixelSize: 18
+                                    color: "#B8B8BA"
+                                    font.family: "Alibaba PuHuiTi 3.0"
+                                }
+                                CustomButton {
+                                    id: editButton
+                                    objectName: "editFrame_" + modelData
+                                    anchors.right: parent.right
+                                    visible: root.library && root.library.currentAnalyzed && !root.library.historyLoading
+                                    text: qsTr("修改")
+                                    accessibleName: qsTr("修改当前结果帧的%1").arg(fieldLabel.text)
+                                    buttonHeight: 28; buttonRadius: 4; fontSize: 14
+                                    backgroundColor: "#283C57"; textColor: "#8FB4E6"
+                                    onClicked: root.editFrameRequested(modelData, editButton)
+                                }
+                            }
+                            Text {
+                                objectName: "frameLabel_" + modelData
+                                text: root.library ? root.library.currentTimelineLabel(modelData) : "等待分析"
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                font.pixelSize: 22
+                                color: "#FFFFFF"
+                                font.family: "Alibaba PuHuiTi 3.0"
+                            }
+                        }
                     }
 
                     Repeater {
@@ -272,13 +301,15 @@ Column {
                             spacing: 4
                             Text {
                                 text: modelData.label
-                                font.pixelSize: 12
+                                font.pixelSize: 14
                                 color: "#78787A"
                                 font.family: "Alibaba PuHuiTi 3.0"
                             }
                             Text {
                                 text: modelData.value
-                                font.pixelSize: 14
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                font.pixelSize: 16
                                 color: "#FFFFFF"
                                 font.family: "Alibaba PuHuiTi 3.0"
                             }
@@ -288,7 +319,7 @@ Column {
                     Text {
                         visible: root.library && root.library.currentAnalysis
                         text: qsTr("打开本次分析结果文件夹")
-                        font.pixelSize: 13
+                        font.pixelSize: 15
                         color: "#5794FF"
                         font.family: "Alibaba PuHuiTi 3.0"
                         MouseArea {

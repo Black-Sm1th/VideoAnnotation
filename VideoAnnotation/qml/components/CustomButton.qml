@@ -1,23 +1,28 @@
 import QtQuick 2.15
-import QtQuick.Controls 2.2
-import QtGraphicalEffects 1.0
+import QtQuick.Controls 2.15
 
-Rectangle {
+AbstractButton {
     id: customButton
     
     // 可配置属性
-    property int buttonWidth: contentRow.width + 20
+    property int buttonWidth: implicitContentWidth + 20
     property int buttonHeight: 40
     property color borderColor: "#E0E0E0"
     property color textColor: "#E5FFFFFF"
     property color backgroundColor: "#3C7EFF"
-    property int fontSize: 16
-    property string text: qsTr("按钮")
+    property int fontSize: 18
+    text: qsTr("按钮")
     property string iconSource: ""  // 图标路径，为空则不显示图标
     property int borderWidth: 0
     property int buttonRadius: 8
-    property bool containsMouse: mouseArea.containsMouse
-    property bool enabled: true
+    property int iconSize: 0
+    property int iconSpacing: 8
+    property real iconOpacity: 1
+    readonly property bool containsMouse: hovered
+    property color disabledBackgroundColor: "#EBEDF0"
+    property color disabledTextColor: "#73000000"
+    property bool animatePress: true
+    property string accessibleName: text
     // 渐变相关属性
     property bool useGradient: false  // 是否使用渐变背景
     property color gradientStartColor: "#3C7EFF"
@@ -31,38 +36,46 @@ Rectangle {
     property color hoverTextColor: textColor
     property color pressedTextColor: textColor
     
-    // 点击信号
-    signal clicked()
-    signal pressed()
-    signal released()
-    
-    // 设置尺寸
-    width: buttonWidth
-    height: buttonHeight
-    
-    // 背景样式
-    color: {
-        if (!enabled) return "#EBEDF0"
-        if (mouseArea.pressed) return pressedBackgroundColor
-        if (mouseArea.containsMouse) return hoverBackgroundColor
-        return backgroundColor
+    implicitWidth: buttonWidth
+    implicitHeight: buttonHeight
+    padding: 0
+    hoverEnabled: true
+    focusPolicy: Qt.TabFocus
+    Accessible.name: accessibleName
+
+    Keys.onShortcutOverride: function(event) {
+        if (event.key === Qt.Key_Space) event.accepted = true
     }
-    
-    border.color: {
-        if (!enabled) return "transparent"
-        if (mouseArea.pressed) return pressedBorderColor
-        if (mouseArea.containsMouse) return hoverBorderColor
-        return borderColor
+    Keys.onReturnPressed: clicked()
+    Keys.onEnterPressed: clicked()
+
+    HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+    background: Rectangle {
+        color: !customButton.enabled ? customButton.disabledBackgroundColor
+             : customButton.down ? customButton.pressedBackgroundColor
+             : customButton.hovered ? customButton.hoverBackgroundColor : customButton.backgroundColor
+        border.color: !customButton.enabled ? "transparent"
+                    : customButton.visualFocus ? "#8FB4E6"
+                    : customButton.down ? customButton.pressedBorderColor
+                    : customButton.hovered ? customButton.hoverBorderColor : customButton.borderColor
+        border.width: customButton.enabled ? Math.max(customButton.visualFocus ? 1 : 0, customButton.borderWidth) : 0
+        radius: customButton.buttonRadius
+
+        Behavior on color {
+            ColorAnimation { duration: 150; easing.type: Easing.OutQuad }
+        }
+        Behavior on border.color {
+            ColorAnimation { duration: 150; easing.type: Easing.OutQuad }
+        }
     }
-    
-    border.width: enabled ? borderWidth : 0
-    radius: buttonRadius
-    
+
     // 渐变背景层
     Item {
         id: gradientLayer
         anchors.fill: parent
-        visible: useGradient
+        visible: customButton.useGradient
+        z: -1
         
         Rectangle {
             id: gradientRect
@@ -119,69 +132,38 @@ Rectangle {
     }
     
     // 按钮内容（图标+文字）
-    Row {
-        id: contentRow
-        anchors.centerIn: parent
-        spacing: iconSource !== "" ? 8 : 0
-        z: 10  // 确保内容在渐变层上方
+    contentItem: Item {
+        implicitWidth: contentRow.implicitWidth
+        implicitHeight: contentRow.implicitHeight
+
+        Row {
+            id: contentRow
+            anchors.centerIn: parent
+            spacing: customButton.iconSource !== "" ? customButton.iconSpacing : 0
         
-        Image {
-            id: buttonIcon
-            source: iconSource
-            visible: iconSource !== ""
-            anchors.verticalCenter: parent.verticalCenter
-        }
-        
-        Text {
-            id: buttonText
-            text: customButton.text
-            font.pixelSize: fontSize
-            color: {
-                if (!customButton.enabled) return "#73000000"
-                if (mouseArea.pressed) return pressedTextColor
-                if (mouseArea.containsMouse) return hoverTextColor
-                return textColor
+            Image {
+                source: customButton.iconSource
+                visible: customButton.iconSource !== ""
+                width: customButton.iconSize > 0 ? customButton.iconSize : implicitWidth
+                height: customButton.iconSize > 0 ? customButton.iconSize : implicitHeight
+                fillMode: Image.PreserveAspectFit
+                opacity: customButton.iconOpacity
+                anchors.verticalCenter: parent.verticalCenter
             }
-            anchors.verticalCenter: parent.verticalCenter
-            font.family: "Alibaba PuHuiTi 3.0"
+
+            Text {
+                text: customButton.text
+                visible: text.length > 0
+                font.pixelSize: customButton.fontSize
+                font.family: "Alibaba PuHuiTi 3.0"
+                color: !customButton.enabled ? customButton.disabledTextColor
+                     : customButton.down ? customButton.pressedTextColor
+                     : customButton.hovered ? customButton.hoverTextColor : customButton.textColor
+                anchors.verticalCenter: parent.verticalCenter
+            }
         }
     }
-    
-    // 鼠标交互区域
-    MouseArea {
-        id: mouseArea
-        anchors.fill: parent
-        hoverEnabled: customButton.enabled
-        cursorShape: customButton.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-        
-        onClicked: {
-            if (customButton.enabled) customButton.clicked()
-        }
-        
-        onPressed: {
-            if (customButton.enabled) customButton.pressed()
-        }
-        
-        onReleased: {
-            if (customButton.enabled) customButton.released()
-        }
-    }
-    
-    // 动画效果
-    Behavior on color {
-        ColorAnimation {
-            duration: 150
-            easing.type: Easing.OutQuad
-        }
-    }
-    
-    Behavior on border.color {
-        ColorAnimation {
-            duration: 150
-            easing.type: Easing.OutQuad
-        }
-    }
-    
+
     Behavior on scale {
         NumberAnimation {
             duration: 100
@@ -193,7 +175,7 @@ Rectangle {
     states: [
         State {
             name: "pressed"
-            when: mouseArea.pressed && customButton.enabled
+            when: customButton.down && customButton.animatePress
             PropertyChanges {
                 target: customButton
                 scale: 0.98

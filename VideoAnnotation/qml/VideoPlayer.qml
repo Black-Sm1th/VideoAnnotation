@@ -14,29 +14,34 @@ Column {
     width: parent.width
     height: parent.height
 
-    // 画笔标注工具（背景和器械工具），名称与颜色一一对应
-    property var brushTools: [
-        { name: "背景", color: "#000000" },
+    // 手绘标注颜色对应分割类别。
+    readonly property var brushTools: [
+        { name: "背景", color: "#6B6B6B" },
+        { name: "持针器", color: "#E8492F" },
+        { name: "抓钳", color: "#F08A3C" },
+        { name: "无损伤钳", color: "#F5A623" },
+        { name: "电钩", color: "#EFC93D" },
+        { name: "剪刀", color: "#C3D94E" },
+        { name: "吸引器", color: "#7DDC4A" },
+        { name: "纱布", color: "#F0A0B0" },
         { name: "抓取器", color: "#F53F3F" },
         { name: "双极 bipolar", color: "#FF5C26" },
         { name: "钩 hook", color: "#FF7D00" },
         { name: "剪刀 scissors", color: "#FFAB00" },
         { name: "夹子 clipper", color: "#FFE03C" },
         { name: "冲洗器 irrigator", color: "#C6E83C" },
-        { name: "纱布 gauze", color: "#FFB3C6" }
+        { name: "纱布 gauze", color: "#FFB3C6" },
+        { name: "胆囊", color: "#AAFF33" },
+        { name: "肝脏", color: "#3399FF" },
+        { name: "标本袋", color: "#9933FF" }
     ]
-    readonly property var brushToolNames: brushTools.map(function(t) { return t.name })
-    readonly property var brushToolColors: brushTools.map(function(t) { return t.color })
-    readonly property var eraserSizeOptions: ["细 8px", "中 16px", "粗 28px", "特粗 44px"]
-    readonly property var eraserSizeValues: [8, 16, 28, 44]
-    property int eraserSizeIndex: 1
+    readonly property var allBrushTools: brushTools.concat(library ? library.timelineEdits.customTools || [] : [])
+    readonly property var brushToolNames: allBrushTools.map(function(t) { return t.name })
+    readonly property var brushToolColors: allBrushTools.map(function(t) { return t.color })
+    property int strokeSize: 6
 
     // 当前选中的画笔工具索引（下拉框与颜色选择器共用，双向同步）
-    property int brushIndex: 0
-    onBrushIndexChanged: {
-        brushToolSelect.currentIndex = brushIndex
-        brushColorSelect.currentIndex = brushIndex
-    }
+    property int brushIndex: 1
     // 当前画笔颜色
     readonly property color currentBrushColor:
         (brushIndex >= 0 && brushIndex < brushToolColors.length)
@@ -45,21 +50,126 @@ Column {
     // 是否处于标注（涂画）模式，仅分析完成后可用
     property bool annotateMode: false
     onAnnotateModeChanged: {
-        if (annotateMode && player.playbackState === MediaPlayer.PlayingState)
-            player.pause()
+        if (annotateMode) {
+            playbackRequested = false
+            pendingSourceAutoPlay = false
+            if (player.playbackState === MediaPlayer.PlayingState)
+                player.pause()
+        }
     }
 
     // 图层显隐：AI 标注层（分割叠加图）与用户标注层（手绘）
     property bool showAiLayer: true
     property bool showUserLayer: true
     property bool pendingSourceAutoPlay: false
+    property bool playbackRequested: false
+    property bool playbackPreparing: false
+    property string indexedVideoSource: ""
+    property var frameTimes: []
+    property int pendingStep: 0
+    property var pendingMasterShot: null
+    property bool savingMasterShot: false
+    property real lastStepTarget: -1
+    property real pendingPlaybackPosition: 0
+    property real pendingMasterSeek: -1
     property string playbackFallbackRequestedPath: ""
     property var playbackSourcesByPath: ({})
     property string currentFirstFramePreviewUrl: ""
     property var previewUrlByPath: ({})
+    property var timelineThumbnails: []
+    property string thumbnailRequestKey: ""
+    property bool savingClip: false
+    property real zoomScale: 1.0
+    property real zoomOffsetX: 0
+    property real zoomOffsetY: 0
+
+    function resetVideoZoom() {
+        zoomScale = 1.0
+        zoomOffsetX = 0
+        zoomOffsetY = 0
+    }
+
+    function clampVideoZoomOffsets() {
+        if (zoomScale <= 1.0 || videoCanvasArea.width <= 0 || videoCanvasArea.height <= 0) {
+            zoomOffsetX = 0
+            zoomOffsetY = 0
+            return
+        }
+        zoomOffsetX = Math.max(videoCanvasArea.width * (1.0 - zoomScale),
+                               Math.min(0, zoomOffsetX))
+        zoomOffsetY = Math.max(videoCanvasArea.height * (1.0 - zoomScale),
+                               Math.min(0, zoomOffsetY))
+    }
+
+    function zoomVideoAt(x, y, wheelDelta) {
+        if (!videoFrame.hasVideoSource || wheelDelta === 0)
+            return
+        var nextScale = Math.max(1.0, Math.min(4.0,
+            zoomScale * Math.pow(1.15, wheelDelta / 120.0)))
+        if (Math.abs(nextScale - zoomScale) < 0.001)
+            return
+        var ratio = nextScale / zoomScale
+        zoomOffsetX = x - (x - zoomOffsetX) * ratio
+        zoomOffsetY = y - (y - zoomOffsetY) * ratio
+        zoomScale = nextScale
+        clampVideoZoomOffsets()
+    }
 
     function normalizedVideoPath(path) {
         return String(path || "").replace(/\\/g, "/").toLowerCase()
+    }
+
+    function prepareCurrentVideo() {
+        if (Qt.platform.os === "windows" && root.library &&
+                root.library.currentSource && root.library.currentViewPath)
+            fileHelper.prepareVideoForPlayback(root.library.currentViewPath, false)
+    }
+
+    function pauseForMasterView() {
+        playbackRequested = false
+        pendingSourceAutoPlay = false
+        annotateMode = false
+        player.pause()
+    }
+
+    function seekToMasterShot(positionMs) {
+        pauseForMasterView()
+        pendingPlaybackPosition = 0
+        pendingMasterSeek = Math.max(0, positionMs)
+        Qt.callLater(applyMasterSeek)
+    }
+
+    function applyMasterSeek() {
+        if (pendingMasterSeek < 0 || playbackPreparing || !library || !player.seekable ||
+                (player.status !== MediaPlayer.Loaded && player.status !== MediaPlayer.Buffered))
+            return
+        var path = normalizedVideoPath(library.currentViewPath)
+        var expectedSource = playbackSourcesByPath[path] || library.currentSource
+        if (String(player.source) !== String(expectedSource)) return
+        player.seek(Math.round(pendingMasterSeek))
+        pendingMasterSeek = -1
+    }
+
+    function requestTimelineThumbnails() {
+        if (!root.library || !root.library.currentViewPath || player.duration <= 0) return
+        var key = root.normalizedVideoPath(root.library.currentViewPath) + "|" + player.duration
+        if (thumbnailRequestKey === key) return
+        thumbnailRequestKey = key
+        timelineThumbnails = []
+        fileHelper.requestTimelineThumbnails(root.library.currentViewPath, player.duration)
+    }
+
+    function playWhenReady() {
+        if (!root.pendingSourceAutoPlay || root.playbackPreparing || !root.library)
+            return
+        var path = root.normalizedVideoPath(root.library.currentViewPath)
+        var expectedSource = root.playbackSourcesByPath[path] || root.library.currentSource
+        if (String(player.source) !== String(expectedSource) ||
+                (player.status !== MediaPlayer.Loaded && player.status !== MediaPlayer.Buffered))
+            return
+        root.pendingSourceAutoPlay = false
+        root.currentFirstFramePreviewUrl = ""
+        player.play()
     }
 
     function requestPlaybackFallback(failedPlaybackSource) {
@@ -69,10 +179,24 @@ Column {
         if (!originalPathKey || root.playbackFallbackRequestedPath === originalPathKey)
             return
         var expectedPlaybackSource = root.playbackSourcesByPath[originalPathKey] || root.library.currentSource
-        if (failedPlaybackSource && expectedPlaybackSource !== failedPlaybackSource)
+        if (failedPlaybackSource && String(expectedPlaybackSource) !== String(failedPlaybackSource))
             return
         root.playbackFallbackRequestedPath = originalPathKey
-        fileHelper.prepareVideoForPlayback(root.library.currentViewPath)
+        fileHelper.prepareVideoForPlayback(root.library.currentViewPath, true)
+    }
+
+    function togglePlayback() {
+        if (root.playbackPreparing) {
+            root.playbackRequested = !root.playbackRequested
+            root.pendingSourceAutoPlay = root.playbackRequested
+        } else if (player.playbackState === MediaPlayer.PlayingState) {
+            root.playbackRequested = false
+            root.pendingSourceAutoPlay = false
+            player.pause()
+        } else {
+            root.playbackRequested = true
+            player.play()
+        }
     }
 
     // 视频播放器，由共享库的 currentSource 驱动
@@ -87,8 +211,25 @@ Column {
             var originalPath = root.normalizedVideoPath(root.library.currentViewPath)
             return root.playbackSourcesByPath[originalPath] || root.library.currentSource
         }
+        onSourceChanged: {
+            if (root.pendingMasterShot) {
+                root.pendingMasterShot = null
+                root.savingMasterShot = false
+            }
+            root.indexedVideoSource = ""
+            root.frameTimes = []
+            root.pendingStep = 0
+            root.lastStepTarget = -1
+        }
+        onPlaybackStateChanged: {
+            if (playbackState === MediaPlayer.PlayingState) {
+                root.pendingStep = 0
+                root.lastStepTarget = -1
+            }
+        }
         onPositionChanged: {
-            if (root.library) root.library.activePositionMs = position
+            // 时间轴采用左闭右开区间，停在片尾时仍显示最后一帧的手动标注。
+            if (root.library) root.library.activePositionMs = duration > 0 ? Math.min(position, duration - 1) : position
         }
 
         onStatusChanged: {
@@ -97,17 +238,21 @@ Column {
             var expectedPlaybackSource = currentOriginalKey !== ""
                     ? (root.playbackSourcesByPath[currentOriginalKey] || root.library.currentSource) : ""
             if (status === MediaPlayer.InvalidMedia && currentOriginalKey !== "" &&
-                    expectedPlaybackSource === source)
+                    String(expectedPlaybackSource) === String(source))
                 root.requestPlaybackFallback(source)
-            if ((status === MediaPlayer.LoadedMedia || status === MediaPlayer.BufferedMedia) &&
-                    root.library && expectedPlaybackSource === source) {
-                if (root.pendingSourceAutoPlay) {
-                    root.pendingSourceAutoPlay = false
-                    root.currentFirstFramePreviewUrl = ""
-                    player.play()
-                }
+            if ((status === MediaPlayer.Loaded || status === MediaPlayer.Buffered) &&
+                    !root.playbackPreparing && root.library &&
+                    String(expectedPlaybackSource) === String(source)) {
+                root.requestTimelineThumbnails()
+                if (root.pendingPlaybackPosition > 0 && player.seekable)
+                    player.seek(Math.round(root.pendingPlaybackPosition))
+                root.pendingPlaybackPosition = 0
+                root.applyMasterSeek()
+                root.playWhenReady()
             }
         }
+
+        onSeekableChanged: root.applyMasterSeek()
 
         onError: {
             if (error !== MediaPlayer.NoError) {
@@ -119,8 +264,9 @@ Column {
         onDurationChanged: {
             // MediaPlayer reports duration 0 briefly while a new source loads.
             // Keep the imported/probed duration until the actual value arrives.
-            if (root.library && root.library.currentIndex >= 0 && duration > 0) {
-                root.library.updateDuration(root.library.currentIndex, duration)
+            if (root.library && duration > 0 && !root.playbackPreparing) {
+                root.library.updateDurationByPath(root.library.currentViewPath, duration)
+                root.requestTimelineThumbnails()
             }
         }
     }
@@ -134,42 +280,54 @@ Column {
             if (!root.library) return
             if (root.library.historyViewTab !== 1)
                 root.annotateMode = false
-            if (root.library.historyViewTab === 2 &&
-                    player.playbackState === MediaPlayer.PlayingState)
-                player.pause()
+            if (root.library.historyViewTab === 2) {
+                root.playbackRequested = false
+                root.pendingSourceAutoPlay = false
+                if (player.playbackState === MediaPlayer.PlayingState)
+                    player.pause()
+            }
         }
         function onCurrentSourceChanged() {
             if (!root.library) return
             // 切换视频时清空标注并退出标注模式
+            root.resetVideoZoom()
             root.annotateMode = false
+            root.brushIndex = 1
+            root.thumbnailRequestKey = ""
+            root.timelineThumbnails = []
             annotationCanvas.loadForVideo(root.library.currentViewPath)
             var shouldPlay = root.library.playbackOnSelection
             root.library.playbackOnSelection = false
             var videoPath = root.library.currentViewPath || ""
-            var originalPathKey = root.normalizedVideoPath(videoPath)
             root.playbackFallbackRequestedPath = ""
+            root.playbackPreparing = false
+            root.playbackRequested = shouldPlay
+            root.pendingPlaybackPosition = 0
+            root.pendingMasterSeek = -1
             root.currentFirstFramePreviewUrl = previewUrlByPath[root.normalizedVideoPath(videoPath)] || ""
             if (root.library.activeHistoryVideoPath.length > 0)
                 root.library.historyViewTab = 1
             player.stop()
             var hasSource = root.library.currentSource && root.library.currentSource.length > 0
             root.pendingSourceAutoPlay = shouldPlay && !root.library.historyLoading && hasSource
-            if (root.pendingSourceAutoPlay) {
-                if (player.status === MediaPlayer.LoadedMedia ||
-                        player.status === MediaPlayer.BufferedMedia) {
-                    root.pendingSourceAutoPlay = false
-                    root.currentFirstFramePreviewUrl = ""
-                    player.play()
-                }
-            } else if (hasSource && !root.library.historyLoading && videoPath.length > 0) {
+            if (!root.pendingSourceAutoPlay && hasSource &&
+                    !root.library.historyLoading && videoPath.length > 0) {
                 fileHelper.requestVideoPreview(videoPath)
             }
+            Qt.callLater(root.playWhenReady)
+            Qt.callLater(root.prepareCurrentVideo)
+        }
+        function onCurrentViewPathChanged() {
+            root.resetVideoZoom()
+            newToolPopup.close()
+            Qt.callLater(root.prepareCurrentVideo)
         }
         function onHistoryLoadingChanged() {
             if (!root.library) return
             if (root.library.historyLoading) {
                 player.stop()
                 root.pendingSourceAutoPlay = false
+                root.playbackRequested = false
                 root.currentFirstFramePreviewUrl = ""
                 root.annotateMode = false
                 annotationCanvas.flushAnnotations()
@@ -181,35 +339,93 @@ Column {
             annotationCanvas.loadForVideo(root.library.currentViewPath)
             if (root.library.currentAnalysis && root.library.activeHistoryVideoPath) {
                 fileHelper.requestVideoPreview(root.library.currentViewPath)
-                if (root.library.historyViewTab !== 2)
-                    player.play()
+                if (root.library.historyViewTab !== 2) {
+                    root.playbackRequested = true
+                    if (root.playbackPreparing)
+                        root.pendingSourceAutoPlay = true
+                    else
+                        player.play()
+                }
             }
         }
     }
 
     Connections {
         target: fileHelper
+        function onFrameTimesReady(source, timestampsMs) {
+            if (String(source) !== String(player.source) || (!root.pendingStep && !root.pendingMasterShot))
+                return
+            var direction = root.pendingStep
+            root.pendingStep = 0
+            var shot = root.pendingMasterShot
+            root.pendingMasterShot = null
+            if (!timestampsMs.length) {
+                if (shot) root.savingMasterShot = false
+                messageBox.error(qsTr("无法读取视频逐帧时间戳，请检查 FFprobe 或视频文件。"), 5000)
+                return
+            }
+            root.indexedVideoSource = String(source)
+            root.frameTimes = timestampsMs
+            if (shot)
+                fileHelper.saveMasterShot(shot.videoPath, source, timestampsMs[root.frameIndexAt(shot.position)])
+            if (direction)
+                root.stepVideoFrame(direction)
+        }
+        function onMasterShotSaved(path) {
+            root.savingMasterShot = false
+            messageBox.success(qsTr("大师镜头已保存：%1").arg(path), 7000)
+        }
+        function onMasterShotFailed(reason) {
+            root.savingMasterShot = false
+            messageBox.error(qsTr("大师镜头保存失败：%1").arg(reason), 8000)
+        }
         function onVideoPlaybackReady(videoPath, playbackUrl) {
             if (!root.library || root.normalizedVideoPath(root.library.currentViewPath) !==
                     root.normalizedVideoPath(videoPath))
                 return
-            var playbackSources = root.playbackSourcesByPath
+            if (String(player.source) === String(playbackUrl)) {
+                root.playbackPreparing = false
+                root.requestTimelineThumbnails()
+                Qt.callLater(root.applyMasterSeek)
+                Qt.callLater(root.playWhenReady)
+                return
+            }
+            if (!root.playbackPreparing && root.pendingMasterSeek < 0)
+                root.pendingPlaybackPosition = player.position
+            root.pendingSourceAutoPlay = root.pendingSourceAutoPlay || root.playbackRequested ||
+                    player.playbackState === MediaPlayer.PlayingState
+            root.playbackPreparing = false
+            var playbackSources = {}
+            for (var path in root.playbackSourcesByPath)
+                playbackSources[path] = root.playbackSourcesByPath[path]
             playbackSources[root.normalizedVideoPath(videoPath)] = playbackUrl
             root.playbackSourcesByPath = playbackSources
-            var shouldPlay = root.pendingSourceAutoPlay
-            root.pendingSourceAutoPlay = shouldPlay
-            if (shouldPlay)
+            if (root.pendingSourceAutoPlay)
                 root.currentFirstFramePreviewUrl = ""
+            Qt.callLater(root.playWhenReady)
         }
         function onVideoPlaybackPreparing(videoPath) {
             if (root.library && root.normalizedVideoPath(root.library.currentViewPath) ===
-                    root.normalizedVideoPath(videoPath))
-                messageBox.info(qsTr("正在为当前电脑转换 H.265 视频，首次打开需要等待…"), 60000)
+                    root.normalizedVideoPath(videoPath)) {
+                if (!root.playbackPreparing) {
+                    if (root.pendingMasterSeek < 0)
+                        root.pendingPlaybackPosition = player.position
+                    root.playbackRequested = root.playbackRequested || root.pendingSourceAutoPlay ||
+                            player.playbackState === MediaPlayer.PlayingState
+                    root.pendingSourceAutoPlay = root.playbackRequested
+                    root.playbackPreparing = true
+                    player.pause()
+                }
+                messageBox.info(qsTr("正在生成兼容播放的视频，首次打开需要等待…"), 5000)
+            }
         }
         function onVideoPlaybackFailed(videoPath, reason) {
             if (root.library && root.normalizedVideoPath(root.library.currentViewPath) ===
-                    root.normalizedVideoPath(videoPath))
-                messageBox.error(qsTr("H.265 视频兼容处理失败：%1").arg(reason), 12000)
+                    root.normalizedVideoPath(videoPath)) {
+                root.playbackPreparing = false
+                root.pendingSourceAutoPlay = false
+                messageBox.error(qsTr("视频播放失败：%1").arg(reason), 12000)
+            }
         }
         function onVideoPreviewReady(videoPath, previewUrl) {
             var previews = root.previewUrlByPath
@@ -217,9 +433,22 @@ Column {
             previews[normalizedPath] = previewUrl
             root.previewUrlByPath = previews
             if (root.library && root.normalizedVideoPath(root.library.currentViewPath) === normalizedPath &&
-                    player.playbackState !== MediaPlayer.PlayingState && player.position <= 100) {
+                    player.playbackState !== MediaPlayer.PlayingState && player.position === 0) {
                 root.currentFirstFramePreviewUrl = previewUrl
             }
+        }
+        function onTimelineThumbnailsReady(videoPath, durationMs, urls) {
+            if (root.library && durationMs === player.duration &&
+                    root.normalizedVideoPath(videoPath) === root.normalizedVideoPath(root.library.currentViewPath))
+                root.timelineThumbnails = urls
+        }
+        function onMasterClipSaved(path) {
+            root.savingClip = false
+            messageBox.success(qsTr("大师镜头片段已保存：%1").arg(path), 7000)
+        }
+        function onMasterClipFailed(reason) {
+            root.savingClip = false
+            messageBox.error(qsTr("大师镜头片段保存失败：%1").arg(reason), 8000)
         }
     }
 
@@ -268,7 +497,7 @@ Column {
                     anchors.verticalCenter: parent.verticalCenter
                     text: videoFrame.hasVideoSource && root.library
                           ? root.library.currentName : ""
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     font.family: "Alibaba PuHuiTi 3.0"
                     color: "#FFFFFF"
                     elide: Text.ElideMiddle
@@ -284,66 +513,49 @@ Column {
                     height: parent.height
                     visible: videoFrame.hasVideoSource
 
-                    // AI 标注层（分割叠加图）
-                    Item {
-                        height: parent.height
-                        width: aiRow.width
-                        Row {
-                            id: aiRow
-                            spacing: 6
-                            anchors.verticalCenter: parent.verticalCenter
-                            Image {
-                                anchors.verticalCenter: parent.verticalCenter
-                                source: root.showAiLayer ? "qrc:/images/eye.png" : "qrc:/images/eyeclose.png"
-                                width: 16
-                                height: 16
-                                fillMode: Image.PreserveAspectFit
-                                opacity: root.showAiLayer ? 1.0 : 0.5
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: qsTr("AI标注层")
-                                font.pixelSize: 12
-                                font.family: "Alibaba PuHuiTi 3.0"
-                                color: root.showAiLayer ? "#FFFFFF" : "#78787A"
-                            }
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.showAiLayer = !root.showAiLayer
-                        }
+                    CustomButton {
+                        height: parent.height; width: 48; fontSize: 14
+                        text: "撤销"; visible: root.annotateMode
+                        backgroundColor: "transparent"; hoverBackgroundColor: "#15FFFFFF"
+                        onClicked: annotationCanvas.undoLastOperation()
+                    }
+                    CustomButton {
+                        height: parent.height; width: 48; fontSize: 14
+                        text: "重做"; visible: root.annotateMode
+                        enabled: annotationCanvas.redoOperations.length > 0
+                        backgroundColor: "transparent"; hoverBackgroundColor: "#15FFFFFF"
+                        disabledBackgroundColor: "transparent"; disabledTextColor: "#777777"
+                        onClicked: annotationCanvas.redoLastOperation()
                     }
 
-                    // 用户标注层（手绘标注）
-                    Item {
+                    CustomButton {
                         height: parent.height
-                        width: userRow.width
-                        Row {
-                            id: userRow
-                            spacing: 6
-                            anchors.verticalCenter: parent.verticalCenter
-                            Image {
-                                anchors.verticalCenter: parent.verticalCenter
-                                source: root.showUserLayer ? "qrc:/images/eye.png" : "qrc:/images/eyeclose.png"
-                                width: 16
-                                height: 16
-                                fillMode: Image.PreserveAspectFit
-                                opacity: root.showUserLayer ? 1.0 : 0.5
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: qsTr("用户标注层")
-                                font.pixelSize: 12
-                                font.family: "Alibaba PuHuiTi 3.0"
-                                color: root.showUserLayer ? "#FFFFFF" : "#78787A"
-                            }
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.showUserLayer = !root.showUserLayer
-                        }
+                        text: qsTr("AI标注层")
+                        fontSize: 14
+                        iconSource: root.showAiLayer ? "qrc:/images/eye.png" : "qrc:/images/eyeclose.png"
+                        iconSize: 16
+                        iconOpacity: root.showAiLayer ? 1.0 : 0.5
+                        iconSpacing: 6
+                        backgroundColor: "transparent"
+                        hoverBackgroundColor: "#15FFFFFF"
+                        pressedBackgroundColor: "#25FFFFFF"
+                        textColor: root.showAiLayer ? "#FFFFFF" : "#78787A"
+                        onClicked: root.showAiLayer = !root.showAiLayer
+                    }
+
+                    CustomButton {
+                        height: parent.height
+                        text: qsTr("用户标注层")
+                        fontSize: 14
+                        iconSource: root.showUserLayer ? "qrc:/images/eye.png" : "qrc:/images/eyeclose.png"
+                        iconSize: 16
+                        iconOpacity: root.showUserLayer ? 1.0 : 0.5
+                        iconSpacing: 6
+                        backgroundColor: "transparent"
+                        hoverBackgroundColor: "#15FFFFFF"
+                        pressedBackgroundColor: "#25FFFFFF"
+                        textColor: root.showUserLayer ? "#FFFFFF" : "#78787A"
+                        onClicked: root.showUserLayer = !root.showUserLayer
                     }
                 }
             }
@@ -373,7 +585,7 @@ Column {
                                 id: tabLabel
                                 anchors.centerIn: parent
                                 text: modelData
-                                font.pixelSize: 13
+                                font.pixelSize: 15
                                 font.family: "Alibaba PuHuiTi 3.0"
                                 color: root.library.historyViewTab === index ? "#3C7EFF" : "#8A8A8A"
                             }
@@ -410,6 +622,18 @@ Column {
                 anchors.bottom: bottomControlBar.top
                 anchors.left: parent.left
                 anchors.right: parent.right
+                clip: true
+                onWidthChanged: root.clampVideoZoomOffsets()
+                onHeightChanged: root.clampVideoZoomOffsets()
+
+                Item {
+                    id: zoomContent
+                    x: root.zoomOffsetX
+                    y: root.zoomOffsetY
+                    width: videoCanvasArea.width
+                    height: videoCanvasArea.height
+                    scale: root.zoomScale
+                    transformOrigin: Item.TopLeft
 
                 VideoOutput {
                     id: videoOutput
@@ -435,7 +659,7 @@ Column {
                     source: root.currentFirstFramePreviewUrl
                     visible: videoFrame.hasVideoSource && source !== "" &&
                              player.playbackState !== MediaPlayer.PlayingState &&
-                             player.position <= 100 && !(root.library && root.library.historyLoading) &&
+                             player.position === 0 && !(root.library && root.library.historyLoading) &&
                              !(root.library && root.library.activeHistoryVideoPath.length > 0 &&
                                root.library.historyViewTab === 2)
                     z: 1
@@ -458,7 +682,7 @@ Column {
                         Text {
                             text: qsTr("正在加载历史分析标注…")
                             color: "#E6E6E6"
-                            font.pixelSize: 14
+                            font.pixelSize: 16
                             font.family: "Alibaba PuHuiTi 3.0"
                             anchors.horizontalCenter: parent.horizontalCenter
                         }
@@ -470,7 +694,6 @@ Column {
                     id: segOverlay
                     anchors.fill: videoOutput
                     fillMode: Image.PreserveAspectFit
-                    opacity: 0.5
                     asynchronous: true
                     cache: true
                     smooth: true
@@ -500,11 +723,58 @@ Column {
                         if (root.library) root.library.activeFrameIndex = frameIndex
                     }
 
-                    visible: videoFrame.hasVideoSource && frameCount > 0 && root.showAiLayer &&
-                             !(root.library && root.library.activeHistoryVideoPath.length > 0 &&
-                               root.library.historyViewTab !== 1)
+                    property bool layerEnabled: videoFrame.hasVideoSource && frameCount > 0 && root.showAiLayer &&
+                                                !(root.library && (root.library.historyLoading ||
+                                                  root.library.historyViewTab !== 1))
+                    visible: layerEnabled && !aiCanvas.hasErasure && !annotationCanvas.aiCleared
+                    opacity: 0.5
                     source: frameCount > 0 ? frames[frameIndex] : ""
+                }
+
+                Canvas {
+                    id: aiCanvas
+                    anchors.fill: parent
                     z: 1
+                    opacity: 0.5
+                    property bool hasErasure: {
+                        var strokes = annotationCanvas.framesStrokes()
+                        return (annotationCanvas.current && annotationCanvas.current.eraseAi) ||
+                               strokes.some(function(stroke) { return stroke.eraseAi })
+                    }
+                    visible: segOverlay.layerEnabled && hasErasure && !annotationCanvas.aiCleared
+                    property url frameUrl: visible ? segOverlay.source : ""
+                    property url loadedUrl: ""
+                    onFrameUrlChanged: {
+                        if (String(loadedUrl) !== "") unloadImage(loadedUrl)
+                        loadedUrl = frameUrl
+                        if (String(frameUrl) !== "") loadImage(frameUrl)
+                        requestPaint()
+                    }
+                    onImageLoaded: requestPaint()
+                    Connections {
+                        target: segOverlay
+                        function onPaintedWidthChanged() { aiCanvas.requestPaint() }
+                        function onPaintedHeightChanged() { aiCanvas.requestPaint() }
+                    }
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.reset()
+                        ctx.clearRect(0, 0, width, height)
+                        if (String(frameUrl) === "" || !isImageLoaded(frameUrl) ||
+                                segOverlay.paintedWidth <= 0 || segOverlay.paintedHeight <= 0)
+                            return
+                        var x = segOverlay.x + (segOverlay.width - segOverlay.paintedWidth) / 2
+                        var y = segOverlay.y + (segOverlay.height - segOverlay.paintedHeight) / 2
+                        ctx.drawImage(frameUrl, x, y, segOverlay.paintedWidth, segOverlay.paintedHeight)
+                        ctx.lineCap = "round"
+                        ctx.lineJoin = "round"
+                        var strokes = annotationCanvas.framesStrokes()
+                        for (var i = 0; i < strokes.length; ++i) {
+                            if (strokes[i].eraseAi) annotationCanvas.drawStroke(ctx, strokes[i])
+                        }
+                        if (annotationCanvas.current && annotationCanvas.current.eraseAi)
+                            annotationCanvas.drawStroke(ctx, annotationCanvas.current)
+                    }
                 }
 
                 // 标注涂画层：分析完成并开启标注后，可按当前颜色自由绘制
@@ -512,7 +782,7 @@ Column {
                 Canvas {
                     id: annotationCanvas
                     anchors.fill: parent
-                    visible: videoFrame.hasVideoSource && root.showUserLayer &&
+                    visible: videoFrame.hasVideoSource && (root.showUserLayer || root.annotateMode) &&
                              !(root.library && root.library.activeHistoryVideoPath.length > 0 &&
                                root.library.historyViewTab !== 1)
                     z: 2
@@ -525,19 +795,29 @@ Column {
                     property var current: null
                     property int currentStrokeFrame: 0
                     property bool eraserMode: false
-                    property real eraserWidth: root.eraserSizeValues[root.eraserSizeIndex]
+                    property real eraserWidth: root.strokeSize
+                    readonly property bool aiCleared: {
+                        var strokes = framesStrokes()
+                        var cleared = false
+                        for (var i = 0; i < strokes.length; ++i) {
+                            if (strokes[i].clearAi !== undefined) cleared = strokes[i].clearAi
+                        }
+                        return cleared
+                    }
                     property int nextAnnotationOrder: 1
+                    property var redoOperations: []
+                    property bool annotationsDirty: false
                     // 当前分割图帧索引（跟随播放进度）
                     property int currentFrame: segOverlay.frameIndex
 
                     Component.onDestruction: flushAnnotations()
 
-                    // 切到另一张分割图时，丢弃未完成笔画并重绘对应帧标注
+                    // 切换分割帧时先保存当前笔画，再重绘对应帧标注。
                     onCurrentFrameChanged: {
                         // Keep a stroke if playback or a seek changes frames
                         // while the pointer is down; store it on its start frame.
                         if (current) finishCurrentStroke()
-                        requestPaint()
+                        repaintLayers()
                     }
 
                     Timer {
@@ -551,87 +831,89 @@ Column {
                         return strokesByFrame[currentFrame] || []
                     }
 
+                    function repaintLayers() {
+                        requestPaint()
+                        aiCanvas.requestPaint()
+                    }
+
+                    function normalizedPoint(x, y) {
+                        return { x: x / Math.max(1, width), y: y / Math.max(1, height) }
+                    }
+
                     function drawStroke(ctx, st) {
                         if (!st || !st.points || st.points.length === 0)
                             return
                         ctx.globalCompositeOperation = st.erase ? "destination-out" : "source-over"
                         ctx.strokeStyle = st.erase ? "#000000" : st.color
-                        ctx.lineWidth = st.width
-                        ctx.fillStyle = st.erase ? "#000000" : st.color
+                        ctx.lineWidth = st.width * Math.max(1, Math.min(width, height))
+                        ctx.fillStyle = ctx.strokeStyle
+                        var x = st.points[0].x * width
+                        var y = st.points[0].y * height
                         ctx.beginPath()
-                        ctx.moveTo(st.points[0].x, st.points[0].y)
-                        for (var i = 1; i < st.points.length; i++)
-                            ctx.lineTo(st.points[i].x, st.points[i].y)
                         if (st.points.length === 1) {
-                            ctx.arc(st.points[0].x, st.points[0].y, st.width / 2, 0, Math.PI * 2)
+                            ctx.arc(x, y, ctx.lineWidth / 2, 0, Math.PI * 2)
                             ctx.fill()
+                        } else {
+                            ctx.moveTo(x, y)
+                            for (var i = 1; i < st.points.length; i++)
+                                ctx.lineTo(st.points[i].x * width, st.points[i].y * height)
+                            ctx.stroke()
                         }
-                        ctx.stroke()
                         ctx.globalCompositeOperation = "source-over"
                     }
 
                     function finishCurrentStroke() {
                         if (!current) return
-                        var map = strokesByFrame
+                        var map = Object.assign({}, strokesByFrame)
                         var key = currentStrokeFrame
-                        if (!map[key]) map[key] = []
                         current.order = nextAnnotationOrder++
-                        map[key].push(current)
+                        redoOperations = []
+                        map[key] = (map[key] || []).concat([current])
                         strokesByFrame = map
                         current = null
                         scheduleSave()
                     }
 
+                    function toggleAiPrediction() {
+                        var map = Object.assign({}, strokesByFrame)
+                        var key = currentFrame
+                        redoOperations = []
+                        map[key] = (map[key] || []).concat([{ clearAi: !aiCleared, order: nextAnnotationOrder++ }])
+                        strokesByFrame = map
+                        repaintLayers()
+                        scheduleSave()
+                    }
+
                     function clearAll() {
                         strokesByFrame = ({})
+                        redoOperations = []
+                        annotationsDirty = false
                         current = null
-                        requestPaint()
+                        repaintLayers()
                     }
 
                     function scheduleSave() {
+                        annotationsDirty = true
                         if (loadedAnnotationPath.length > 0)
                             annotationSaveTimer.restart()
                     }
 
-                    // 保存归一化坐标，窗口大小变化后标注仍落在原视频位置。
-                    function serializedStrokes() {
-                        var result = ({})
-                        var w = Math.max(1, width)
-                        var h = Math.max(1, height)
-                        var scale = Math.max(1, Math.min(w, h))
-                        for (var frame in strokesByFrame) {
-                            var sourceList = strokesByFrame[frame] || []
-                            var normalizedList = []
-                            for (var i = 0; i < sourceList.length; ++i) {
-                                var stroke = sourceList[i]
-                                var points = []
-                                for (var p = 0; p < stroke.points.length; ++p)
-                                    points.push({ x: stroke.points[p].x / w, y: stroke.points[p].y / h })
-                                normalizedList.push({
-                                    color: stroke.color,
-                                    erase: !!stroke.erase,
-                                    width: stroke.width / scale,
-                                    order: Number(stroke.order) || 0,
-                                    points: points
-                                })
-                            }
-                            result[frame] = normalizedList
-                        }
-                        return JSON.stringify(result)
-                    }
-
                     function flushAnnotations() {
+                        if (current) finishCurrentStroke()
                         annotationSaveTimer.stop()
-                        if (loadedAnnotationPath.length === 0 ||
+                        if (!annotationsDirty || loadedAnnotationPath.length === 0 ||
                                 typeof fileHelper === "undefined" || !fileHelper)
                             return
-                        fileHelper.saveUserAnnotations(loadedAnnotationPath, serializedStrokes())
+                        if (fileHelper.saveUserAnnotations(loadedAnnotationPath, JSON.stringify(strokesByFrame)))
+                            annotationsDirty = false
+                        else
+                            messageBox.error(qsTr("无法保存手绘标注，请检查标注目录的权限和可用空间。"))
                     }
 
                     function loadForVideo(videoPath) {
                         var path = videoPath || ""
                         if (path === loadedAnnotationPath) {
-                            requestPaint()
+                            repaintLayers()
                             return
                         }
                         flushAnnotations()
@@ -642,9 +924,6 @@ Column {
                             if (saved && saved.length > 0) {
                                 try {
                                     var restored = JSON.parse(saved)
-                                    var w = Math.max(1, width)
-                                    var h = Math.max(1, height)
-                                    var scale = Math.max(1, Math.min(w, h))
                                     var maxOrder = 0
                                     for (var frame in restored) {
                                         var list = restored[frame] || []
@@ -654,11 +933,6 @@ Column {
                                                 stroke.order = ++maxOrder
                                             else
                                                 maxOrder = Math.max(maxOrder, Number(stroke.order) || 0)
-                                            stroke.width = Number(stroke.width) * scale
-                                            for (var p = 0; p < stroke.points.length; ++p) {
-                                                stroke.points[p].x = Number(stroke.points[p].x) * w
-                                                stroke.points[p].y = Number(stroke.points[p].y) * h
-                                            }
                                         }
                                     }
                                     nextAnnotationOrder = maxOrder + 1
@@ -668,19 +942,7 @@ Column {
                                 }
                             }
                         }
-                        requestPaint()
-                    }
-
-                    function pointSegmentDistance(px, py, ax, ay, bx, by) {
-                        var dx = bx - ax
-                        var dy = by - ay
-                        var lengthSquared = dx * dx + dy * dy
-                        if (lengthSquared <= 0.0001)
-                            return Math.sqrt((px - ax) * (px - ax) + (py - ay) * (py - ay))
-                        var t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSquared))
-                        var x = ax + t * dx
-                        var y = ay + t * dy
-                        return Math.sqrt((px - x) * (px - x) + (py - y) * (py - y))
+                        repaintLayers()
                     }
 
                     // Ctrl+Z 删除当前视频中最近完成的一笔（画笔或橡皮擦）。
@@ -701,18 +963,39 @@ Column {
                             }
                         }
                         if (latestIndex < 0) return
-                        var map = strokesByFrame
+                        var map = Object.assign({}, strokesByFrame)
                         var updated = (map[latestFrame] || []).slice(0)
-                        updated.splice(latestIndex, 1)
+                        var removed = updated.splice(latestIndex, 1)[0]
+                        redoOperations = redoOperations.concat([{ frame: latestFrame, stroke: removed }])
                         map[latestFrame] = updated
                         strokesByFrame = map
-                        requestPaint()
+                        repaintLayers()
                         scheduleSave()
+                    }
+
+                    function redoLastOperation() {
+                        if (!redoOperations.length) return
+                        var history = redoOperations.slice()
+                        var operation = history.pop()
+                        var map = Object.assign({}, strokesByFrame)
+                        map[operation.frame] = (map[operation.frame] || []).concat([operation.stroke])
+                        redoOperations = history
+                        strokesByFrame = map
+                        repaintLayers()
+                        scheduleSave()
+                    }
+
+                    onVisibleChanged: repaintLayers()
+                    Connections {
+                        target: root
+                        function onShowUserLayerChanged() { annotationCanvas.repaintLayers() }
                     }
 
                     onPaint: {
                         var ctx = getContext("2d")
                         ctx.reset()
+                        ctx.clearRect(0, 0, width, height)
+                        if (!root.showUserLayer) return
                         ctx.lineCap = "round"
                         ctx.lineJoin = "round"
                         var list = framesStrokes()
@@ -725,42 +1008,37 @@ Column {
                         id: annotationMouseArea
                         anchors.fill: parent
                         z: 3
-                        enabled: root.annotateMode && videoFrame.hasVideoSource && root.showUserLayer
+                        enabled: root.annotateMode && videoFrame.hasVideoSource &&
+                                 (annotationCanvas.eraserMode ? (root.showAiLayer || root.showUserLayer) : root.showUserLayer)
                         acceptedButtons: Qt.LeftButton
-                        hoverEnabled: false
+                        hoverEnabled: annotationCanvas.eraserMode
                         cursorShape: annotationCanvas.eraserMode ? Qt.BlankCursor : Qt.CrossCursor
                         onPressed: {
-                            if (annotationCanvas.eraserMode) {
-                                annotationCanvas.currentStrokeFrame = annotationCanvas.currentFrame
-                                annotationCanvas.current = {
-                                    erase: true,
-                                    width: annotationCanvas.eraserWidth,
-                                    points: [{ x: mouse.x, y: mouse.y }]
-                                }
-                                annotationCanvas.requestPaint()
-                                return
-                            }
                             annotationCanvas.currentStrokeFrame = annotationCanvas.currentFrame
+                            var erase = annotationCanvas.eraserMode
+                            var size = root.strokeSize
                             annotationCanvas.current = {
-                                color: String(root.currentBrushColor),
-                                width: 4,
-                                points: [{ x: mouse.x, y: mouse.y }, { x: mouse.x, y: mouse.y }]
+                                erase: erase,
+                                eraseAi: erase,
+                                color: erase ? "#000000" : String(root.currentBrushColor),
+                                width: size / Math.max(1, Math.min(width, height)),
+                                points: [annotationCanvas.normalizedPoint(mouse.x, mouse.y)]
                             }
-                            annotationCanvas.requestPaint()
+                            annotationCanvas.repaintLayers()
                         }
                         onPositionChanged: {
                             if (annotationCanvas.current) {
-                                annotationCanvas.current.points.push({ x: mouse.x, y: mouse.y })
-                                annotationCanvas.requestPaint()
+                                annotationCanvas.current.points.push(annotationCanvas.normalizedPoint(mouse.x, mouse.y))
+                                annotationCanvas.repaintLayers()
                             }
                         }
                         onReleased: {
                             annotationCanvas.finishCurrentStroke()
-                            annotationCanvas.requestPaint()
+                            annotationCanvas.repaintLayers()
                         }
                         onCanceled: {
                             annotationCanvas.finishCurrentStroke()
-                            annotationCanvas.requestPaint()
+                            annotationCanvas.repaintLayers()
                         }
                     }
 
@@ -806,10 +1084,63 @@ Column {
                         Text {
                             id: emptyText
                             text: qsTr("待上传视频")
-                            font.pixelSize: 14
+                            font.pixelSize: 16
                             font.family: "Alibaba PuHuiTi 3.0"
                             color: "#78787A"
                             anchors.horizontalCenter: parent.horizontalCenter
+                        }
+                    }
+                }
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    z: 30
+                    visible: root.playbackPreparing
+                    text: qsTr("正在转换视频，请稍候…")
+                    color: "white"
+                    style: Text.Outline
+                    styleColor: "black"
+                }
+
+                // 滚轮用于缩放；放大后左键拖动画面，标注模式下让左键交给画布。
+                MouseArea {
+                    anchors.fill: parent
+                    z: 20
+                    enabled: videoFrame.hasVideoSource
+                    acceptedButtons: root.zoomScale > 1.0 && !root.annotateMode
+                                     ? Qt.LeftButton : Qt.NoButton
+                    property bool panning: false
+                    property real panStartX: 0
+                    property real panStartY: 0
+                    property real panStartOffsetX: 0
+                    property real panStartOffsetY: 0
+                    cursorShape: panning ? Qt.ClosedHandCursor
+                                          : (root.zoomScale > 1.0 && !root.annotateMode
+                                             ? Qt.OpenHandCursor : Qt.ArrowCursor)
+                    onPressed: {
+                        if (root.zoomScale <= 1.0) {
+                            mouse.accepted = false
+                            return
+                        }
+                        panning = true
+                        panStartX = mouse.x
+                        panStartY = mouse.y
+                        panStartOffsetX = root.zoomOffsetX
+                        panStartOffsetY = root.zoomOffsetY
+                    }
+                    onPositionChanged: {
+                        if (!panning) return
+                        root.zoomOffsetX = panStartOffsetX + mouse.x - panStartX
+                        root.zoomOffsetY = panStartOffsetY + mouse.y - panStartY
+                        root.clampVideoZoomOffsets()
+                    }
+                    onReleased: panning = false
+                    onCanceled: panning = false
+                    onWheel: {
+                        if (wheel.angleDelta.y !== 0) {
+                            root.zoomVideoAt(wheel.x, wheel.y, wheel.angleDelta.y)
+                            wheel.accepted = true
                         }
                     }
                 }
@@ -839,87 +1170,115 @@ Column {
                     anchors.left: parent.left
                     anchors.leftMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    text: root._formatTime(player.position)
-                    font.pixelSize: 12
+                    text: root._formatTime(player.position) + "   帧 " +
+                          (root.indexedVideoSource === String(player.source) && root.frameTimes.length
+                           ? ("0000" + root.frameIndexAt(player.position)).slice(-4)
+                           : root.library && root.library.currentFrames.length
+                             ? ("0000" + root.library.activeFrameIndex).slice(-4) : "--")
+                    font.pixelSize: 14
                     font.family: "Alibaba PuHuiTi 3.0"
-                    color: "#7AA2FF"
+                    color: "#E6E6E6"
+                }
+                CustomButton {
+                    width: 26; height: 24
+                    anchors.right: playPauseBtn.left
+                    anchors.rightMargin: 5
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "|‹"
+                    fontSize: 17
+                    accessibleName: qsTr("上一帧")
+                    backgroundColor: "transparent"
+                    hoverBackgroundColor: "#323232"
+                    disabledBackgroundColor: "transparent"
+                    enabled: root.playbackShortcutsEnabled() && player.seekable && player.duration > 0
+                    onClicked: root.stepVideoFrame(-1)
                 }
 
                 // 中间播放/暂停按钮
-                Item {
+                CustomButton {
                     id: playPauseBtn
-                    width: 32
-                    height: 32
+                    width: 30
+                    height: 24
                     anchors.centerIn: parent
+                    text: ""
+                    accessibleName: isPlaying ? qsTr("暂停") : qsTr("播放")
+                    backgroundColor: "#307DF0"
+                    hoverBackgroundColor: "#4189F8"
+                    pressedBackgroundColor: "#2467CC"
+                    buttonRadius: 4
+                    disabledBackgroundColor: "transparent"
+                    enabled: root.playbackShortcutsEnabled()
+                    onClicked: root.togglePlayback()
 
-                    property bool isPlaying: player.playbackState === MediaPlayer.PlayingState
+                    property bool isPlaying: root.playbackPreparing ? root.playbackRequested
+                                                                    : player.playbackState === MediaPlayer.PlayingState
                     onIsPlayingChanged: {
                         if (isPlaying) root.currentFirstFramePreviewUrl = ""
-                        else if (root.library && player.position <= 100)
+                        else if (root.library && player.position === 0)
                             root.currentFirstFramePreviewUrl = root.previewUrlByPath[
                                         root.normalizedVideoPath(root.library.currentViewPath)] || ""
                     }
 
-                    Canvas {
-                        id: playIcon
-                        anchors.centerIn: parent
-                        width: 16
-                        height: 16
-                        visible: !playPauseBtn.isPlaying
-                        onPaint: {
-                            var ctx = getContext("2d")
-                            ctx.reset()
-                            ctx.fillStyle = playMouseArea.containsMouse ? "#FFFFFF" : "#E5E7EB"
-                            ctx.beginPath()
-                            ctx.moveTo(2, 1)
-                            ctx.lineTo(14, height / 2)
-                            ctx.lineTo(2, height - 1)
-                            ctx.closePath()
-                            ctx.fill()
-                        }
-                    }
+                    contentItem: Item {
 
-                    // 监听 hover 状态变化重绘
-                    Connections {
-                        target: playMouseArea
-                        function onContainsMouseChanged() { playIcon.requestPaint() }
-                    }
-
-                    Row {
-                        anchors.centerIn: parent
-                        spacing: 4
-                        visible: playPauseBtn.isPlaying
-                        Rectangle {
-                            width: 4
-                            height: 14
-                            color: playMouseArea.containsMouse ? "#FFFFFF" : "#E5E7EB"
-                            radius: 1
-                        }
-                        Rectangle {
-                            width: 4
-                            height: 14
-                            color: playMouseArea.containsMouse ? "#FFFFFF" : "#E5E7EB"
-                            radius: 1
-                        }
-                    }
-
-                    MouseArea {
-                        id: playMouseArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        enabled: videoFrame.hasVideoSource &&
-                                 !(root.library && (root.library.historyLoading ||
-                                   (root.library.activeHistoryVideoPath.length > 0 &&
-                                    root.library.historyViewTab === 2)))
-                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: {
-                            if (player.playbackState === MediaPlayer.PlayingState) {
-                                player.pause()
-                            } else {
-                                player.play()
+                        Canvas {
+                            id: playIcon
+                            anchors.centerIn: parent
+                            width: 16
+                            height: 16
+                            visible: !playPauseBtn.isPlaying
+                            onPaint: {
+                                var ctx = getContext("2d")
+                                ctx.reset()
+                                ctx.fillStyle = playPauseBtn.hovered ? "#FFFFFF" : "#E5E7EB"
+                                ctx.beginPath()
+                                ctx.moveTo(2, 1)
+                                ctx.lineTo(14, height / 2)
+                                ctx.lineTo(2, height - 1)
+                                ctx.closePath()
+                                ctx.fill()
                             }
                         }
+
+                        // 监听 hover 状态变化重绘
+                        Connections {
+                            target: playPauseBtn
+                            function onHoveredChanged() { playIcon.requestPaint() }
+                        }
+
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 4
+                            visible: playPauseBtn.isPlaying
+                            Rectangle {
+                                width: 4
+                                height: 14
+                                color: playPauseBtn.hovered ? "#FFFFFF" : "#E5E7EB"
+                                radius: 1
+                            }
+                            Rectangle {
+                                width: 4
+                                height: 14
+                                color: playPauseBtn.hovered ? "#FFFFFF" : "#E5E7EB"
+                                radius: 1
+                            }
+                        }
+
                     }
+                }
+                CustomButton {
+                    width: 26; height: 24
+                    anchors.left: playPauseBtn.right
+                    anchors.leftMargin: 5
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "›|"
+                    fontSize: 17
+                    accessibleName: qsTr("下一帧")
+                    backgroundColor: "transparent"
+                    hoverBackgroundColor: "#323232"
+                    disabledBackgroundColor: "transparent"
+                    enabled: root.playbackShortcutsEnabled() && player.seekable && player.duration > 0
+                    onClicked: root.stepVideoFrame(1)
                 }
 
                 // 右侧视频总时间
@@ -927,10 +1286,12 @@ Column {
                     anchors.right: parent.right
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    text: root._formatTime(player.duration)
-                    font.pixelSize: 12
+                    text: "帧 " + (root.indexedVideoSource === String(player.source) && root.frameTimes.length
+                           ? root.frameTimes.length : root.library && root.library.currentFrames.length
+                             ? root.library.currentFrames.length : "--") + "   " + root._formatTime(player.duration)
+                    font.pixelSize: 14
                     font.family: "Alibaba PuHuiTi 3.0"
-                    color: "#7AA2FF"
+                    color: "#E6E6E6"
                 }
             }
         }
@@ -947,6 +1308,69 @@ Column {
         return pad(h) + ":" + pad(m) + ":" + pad(s)
     }
 
+    function editCurrentFrame(kind, anchor) {
+        if (root.playbackPreparing) {
+            messageBox.info(qsTr("请等待视频准备完成后再修改结果帧。"))
+            return
+        }
+        timelineAnnotations.editCurrentFrame(kind, anchor)
+    }
+
+    function playbackShortcutsEnabled() {
+        return root.visible && videoFrame.hasVideoSource && root.library && !timelineAnnotations.editing &&
+               !root.library.historyLoading &&
+               !(root.library.activeHistoryVideoPath.length > 0 &&
+                 root.library.historyViewTab === 2)
+    }
+
+    function stepVideoFrame(direction) {
+        if (!playbackShortcutsEnabled() || !player.seekable || player.duration <= 0)
+            return
+        playbackRequested = false
+        pendingSourceAutoPlay = false
+        if (player.playbackState === MediaPlayer.PlayingState)
+            player.pause()
+
+        if (indexedVideoSource !== String(player.source)) {
+            if (pendingStep === 0)
+                messageBox.info(qsTr("正在读取逐帧时间戳…"), 3000)
+            pendingStep = direction
+            fileHelper.requestFrameTimes(player.source)
+            return
+        }
+
+        var position = lastStepTarget >= 0 ? lastStepTarget : player.position
+        var index = Math.max(0, Math.min(frameTimes.length - 1, frameIndexAt(position) + direction))
+        lastStepTarget = frameTimes[index]
+        player.seek(lastStepTarget)
+    }
+
+    function frameIndexAt(position) {
+        var low = 0
+        var high = frameTimes.length
+        while (low < high) {
+            var mid = Math.floor((low + high) / 2)
+            if (frameTimes[mid] <= position) low = mid + 1
+            else high = mid
+        }
+        return Math.max(0, low - 1)
+    }
+
+    function captureMasterShot() {
+        var position = lastStepTarget >= 0 ? lastStepTarget : player.position
+        var videoPath = root.library.currentViewPath
+        playbackRequested = false
+        pendingSourceAutoPlay = false
+        player.pause()
+        savingMasterShot = true
+        if (indexedVideoSource === String(player.source)) {
+            fileHelper.saveMasterShot(videoPath, player.source, frameTimes[frameIndexAt(position)])
+        } else {
+            pendingMasterShot = { videoPath: videoPath, position: position }
+            fileHelper.requestFrameTimes(player.source)
+        }
+    }
+
     Rectangle {
         height: 1
         width: parent.width
@@ -955,136 +1379,305 @@ Column {
 
     Column {
         id: operateCol
-        height: 222 - 1
         width: parent.width
-        padding: 10
-        spacing: 16
+        height: implicitHeight
+        spacing: 0
 
-        Row {
-            height: 32
-            width: parent.width - 20
-            spacing: 16
-            visible: !(root.library && root.library.activeHistoryVideoPath.length > 0 &&
-                       root.library.historyViewTab === 2)
-            CustomButton {
-                iconSource: "qrc:/images/edit.png"
-                width: 82
-                height: 32
-                text: root.annotateMode ? "标注中" : "编辑"
-                backgroundColor: root.annotateMode ? "#3C7EFF" : "#29FFFFFF"
-                textColor: "#FFFFFF"
-                enabled: root.library && root.library.currentAnalyzed
-                onClicked: {
-                    root.annotateMode = !root.annotateMode
-                    annotationCanvas.eraserMode = false
-                }
-            }
-            CustomButton {
-                width: 82
-                height: 32
-                text: annotationCanvas.eraserMode ? "擦除中" : "橡皮擦"
-                backgroundColor: annotationCanvas.eraserMode ? "#3C7EFF" : "#29FFFFFF"
-                textColor: "#FFFFFF"
-                enabled: root.annotateMode && root.library && root.library.currentAnalyzed
-                onClicked: annotationCanvas.eraserMode = !annotationCanvas.eraserMode
-            }
-            Text {
-                visible: annotationCanvas.eraserMode
-                text: qsTr("橡皮擦粗细")
-                font.pixelSize: 12
-                font.family: "Alibaba PuHuiTi 3.0"
-                color: "#99A1AF"
-                anchors.verticalCenter: parent.verticalCenter
-            }
-            DropdownSelect {
-                id: eraserSizeSelect
-                visible: annotationCanvas.eraserMode
-                width: 108
-                height: 32
-                anchors.verticalCenter: parent.verticalCenter
-                currentIndex: root.eraserSizeIndex
-                borderWidth: 1
-                borderColor: "#2E2E30"
-                alignment: Qt.AlignLeft
-                model: root.eraserSizeOptions
-                textColor: "#FFFFFF"
-                chevronColor: "#9A9A9A"
-                popupBackgroundColor: "#2B2B2B"
-                popupBorderColor: "#3A3A3A"
-                hoverColor: "#22FFFFFF"
-                pressedColor: "#33FFFFFF"
-                selectedItemColor: "#333C7EFF"
-                onSelected: function(index) { root.eraserSizeIndex = index }
-            }
-            Row {
-                visible: !annotationCanvas.eraserMode
-                height: parent.height
-                spacing: 10
-                Text {
-                    text: qsTr("选择画笔颜色")
-                    font.pixelSize: 12
-                    font.family: "Alibaba PuHuiTi 3.0"
-                    color: "#99A1AF"
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-                // 工具下拉框：选择背景和器械工具
-                DropdownSelect {
-                    id: brushToolSelect
-                    width: 140
+        Rectangle {
+            width: parent.width
+            height: root.annotateMode ? 40 : 0
+            visible: root.annotateMode
+            color: "#18212D"
+            clip: true
+            Flickable {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                contentWidth: editControls.width
+                contentHeight: height
+                flickableDirection: Flickable.HorizontalFlick
+                boundsBehavior: Flickable.StopAtBounds
+                clip: true
+                Row {
+                    id: editControls
                     height: parent.height
-                    anchors.verticalCenter: parent.verticalCenter
-                    borderWidth: 1
-                    borderColor: "#2E2E30"
-                    alignment: Qt.AlignLeft
-                    model: root.brushToolNames
-                    textColor: "#FFFFFF"
-                    chevronColor: "#9A9A9A"
-                    popupBackgroundColor: "#2B2B2B"
-                    popupBorderColor: "#3A3A3A"
-                    hoverColor: "#22FFFFFF"
-                    pressedColor: "#33FFFFFF"
-                    selectedItemColor: "#333C7EFF"
-                    onSelected: function(index, text) {
-                        root.brushIndex = index
-                        annotationCanvas.eraserMode = false
+                    spacing: 8
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: "编辑"; color: "#9DB4CF"; font.pixelSize: 14 }
+                    CustomButton {
+                        buttonWidth: Math.max(50, implicitContentWidth + 16); buttonHeight: 30; buttonRadius: 4; fontSize: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "画笔"
+                        backgroundColor: !annotationCanvas.eraserMode ? "#307DF0" : "#111923"
+                        onClicked: annotationCanvas.eraserMode = false
                     }
-                }
-                // 颜色选择器：平铺一行色块，与工具下拉框同步
-                ColorPickerSelect {
-                    id: brushColorSelect
-                    anchors.verticalCenter: parent.verticalCenter
-                    colors: root.brushToolColors
-                    onSelected: function(index) {
-                        root.brushIndex = index
-                        annotationCanvas.eraserMode = false
+                    CustomButton {
+                        buttonWidth: Math.max(58, implicitContentWidth + 16); buttonHeight: 30; buttonRadius: 4; fontSize: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "橡皮擦"
+                        backgroundColor: annotationCanvas.eraserMode ? "#307DF0" : "#111923"
+                        onClicked: annotationCanvas.eraserMode = true
+                    }
+                    CustomButton {
+                        buttonWidth: Math.max(95, implicitContentWidth + 16); buttonHeight: 30; buttonRadius: 4; fontSize: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: annotationCanvas.aiCleared ? "恢复 AI 预测" : "清除 AI 预测"
+                        backgroundColor: "#243349"
+                        onClicked: annotationCanvas.toggleAiPrediction()
+                    }
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: "笔触"; color: "#9DB4CF"; font.pixelSize: 14 }
+                    Slider {
+                        id: sizeSlider
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 104; height: 24
+                        from: 1; to: 26; stepSize: 1
+                        value: root.strokeSize
+                        onMoved: root.strokeSize = Math.round(value)
+                        background: Rectangle {
+                            x: sizeSlider.leftPadding; y: sizeSlider.height / 2 - height / 2
+                            width: sizeSlider.availableWidth; height: 3; radius: 2; color: "#3A4A5E"
+                        }
+                        handle: Rectangle {
+                            x: sizeSlider.leftPadding + sizeSlider.visualPosition * (sizeSlider.availableWidth - width)
+                            y: sizeSlider.height / 2 - height / 2
+                            width: 12; height: 12; radius: 6; color: "#4D94FF"
+                        }
+                    }
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: root.strokeSize + " px"; color: "#CFE0F7"; font.pixelSize: 14 }
+                    Item {
+                        width: 26; height: parent.height
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: root.strokeSize; height: width; radius: width / 2
+                            color: root.currentBrushColor
+                        }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: annotationCanvas.eraserMode ? "橡皮擦可同时擦除 AI 预测与医生笔触"
+                              : "当前颜色：" + root.brushToolNames[root.brushIndex] + " · " + String(root.currentBrushColor).toUpperCase()
+                        color: "#8FA6C4"; font.pixelSize: 14
                     }
                 }
             }
         }
 
-        // 时间轴进度条
-        TimelineBar {
-            id: timeline
-            visible: !(root.library && root.library.activeHistoryVideoPath.length > 0 &&
-                       root.library.historyViewTab === 2)
-            width: parent.width - 20
-            height: 56
-            duration: player.duration
+        Rectangle {
+            width: parent.width
+            height: 42
+            color: "#1A1A1A"
+            visible: !(root.library && root.library.activeHistoryVideoPath.length > 0 && root.library.historyViewTab === 2)
+            Flickable {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                contentWidth: toolControls.width
+                contentHeight: height
+                flickableDirection: Flickable.HorizontalFlick
+                boundsBehavior: Flickable.StopAtBounds
+                clip: true
+                Row {
+                    id: toolControls
+                    height: parent.height
+                    spacing: 5
+                    CustomButton {
+                        buttonWidth: Math.max(65, implicitContentWidth + 16); buttonHeight: 32; buttonRadius: 4; fontSize: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconSource: "qrc:/images/edit.png"; iconSize: 12; iconSpacing: 4
+                        text: "编辑"
+                        backgroundColor: root.annotateMode ? "#1D5CBE" : "#307DF0"
+                        enabled: root.library && root.library.currentAnalyzed
+                        disabledBackgroundColor: "#303030"; disabledTextColor: "#858585"
+                        onClicked: {
+                            root.annotateMode = !root.annotateMode
+                            if (root.annotateMode) {
+                                annotationCanvas.eraserMode = false
+                                root.showAiLayer = true
+                                root.showUserLayer = true
+                            }
+                        }
+                    }
+                    DropdownSelect {
+                        id: brushToolSelect
+                        width: 180; height: 32; fontSize: 14; dropdownRadius: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: root.annotateMode
+                        alignment: Qt.AlignLeft; selectLocally: false
+                        currentIndex: root.brushIndex
+                        currentText: "背景和器械工具"
+                        model: root.brushToolNames.concat(["＋ 新增工具"])
+                        itemColors: root.brushToolColors
+                        onSelected: function(index) {
+                            if (index === root.allBrushTools.length) {
+                                newToolName.text = ""
+                                newToolColor.currentIndex = 0
+                                newToolPopup.videoPath = root.library.currentViewPath
+                                newToolPopup.open()
+                                newToolName.forceActiveFocus()
+                            } else {
+                                root.brushIndex = index
+                                annotationCanvas.eraserMode = false
+                            }
+                        }
+                    }
+                    Repeater {
+                        model: ["action", "phase"]
+                        delegate: SegmentMenuRow {
+                            id: frameButton
+                            readonly property string kind: modelData
+                            objectName: "frameTool_" + kind
+                            buttonWidth: 200; buttonHeight: 32
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: root.annotateMode
+                            enabled: root.library && root.library.currentAnalyzed && !root.library.historyLoading
+                            text: kind === "action" ? "动作指令" : "手术阶段"
+                            value: root.library ? root.library.currentTimelineLabel(kind) : ""
+                            backgroundColor: "#242424"
+                            onClicked: root.editCurrentFrame(kind, frameButton)
+                        }
+                    }
+                    CustomButton {
+                        buttonWidth: Math.max(145, implicitContentWidth + 16); buttonHeight: 32; buttonRadius: 4; fontSize: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.savingMasterShot ? "正在保存…" : "当前帧存为大师镜头"
+                        backgroundColor: "#2B2B2B"; disabledBackgroundColor: "#242424"; disabledTextColor: "#777777"
+                        enabled: videoFrame.hasVideoSource && player.duration > 0 && !root.playbackPreparing &&
+                                 !root.savingMasterShot && root.library && !root.library.historyLoading
+                        onClicked: root.captureMasterShot()
+                    }
+                    CustomButton {
+                        buttonWidth: Math.max(110, implicitContentWidth + 16); buttonHeight: 32; buttonRadius: 4; fontSize: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "大师镜头文件夹"; backgroundColor: "#2B2B2B"
+                        enabled: videoFrame.hasVideoSource
+                        onClicked: {
+                            var path = fileHelper.masterShotDirectory(root.library.currentViewPath)
+                            if (!path || !fileHelper.openDir(path)) messageBox.error(qsTr("无法打开大师镜头文件夹。"))
+                        }
+                    }
+                }
+            }
+        }
+
+        TimelineAnnotations {
+            id: timelineAnnotations
+            objectName: "timelineAnnotations"
+            width: parent.width
+            visible: videoFrame.hasVideoSource && !(root.library && root.library.activeHistoryVideoPath.length > 0 &&
+                                                    root.library.historyViewTab === 2)
+            library: root.library
+            duration: Math.max(0, player.duration)
             position: player.position
-            seekable: player.seekable && player.duration > 0 &&
-                      !(root.library && (root.library.historyLoading ||
-                        (root.library.activeHistoryVideoPath.length > 0 &&
-                         root.library.historyViewTab === 2)))
+            seekable: player.seekable && player.duration > 0 && !root.playbackPreparing &&
+                      root.library && !root.library.historyLoading
+            videoName: root.library ? root.library.currentName : ""
+            thumbnails: root.timelineThumbnails
+            savingClip: root.savingClip
+            onEditingChanged: {
+                if (editing) {
+                    root.pendingSourceAutoPlay = false
+                    root.playbackRequested = false
+                    root.pendingStep = 0
+                    player.pause()
+                }
+            }
             onSeekRequested: function(ms) {
+                root.pendingSourceAutoPlay = false
+                root.playbackRequested = false
+                root.lastStepTarget = -1
+                root.pendingStep = 0
+                player.pause()
                 if (player.seekable) player.seek(Math.round(ms))
+            }
+            onClipRequested: function(start, end) {
+                if (!root.library || root.savingClip) return
+                root.savingClip = true
+                fileHelper.saveMasterClip(root.library.currentViewPath, player.source, Math.round(start), Math.round(end))
+            }
+            onNotification: function(text, error) {
+                if (error) messageBox.error(text)
+                else messageBox.info(text, 3500)
+            }
+        }
+    }
+
+    AnchoredPopup {
+        id: newToolPopup
+        anchorItem: brushToolSelect
+        preferredWidth: 320
+        padding: 12
+        focus: true
+        modal: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        property string videoPath: ""
+        background: Rectangle { color: "#1F1F1F"; radius: 7; border.color: "#3B3B3B" }
+        function save() {
+            if (!root.library || videoPath !== root.library.currentViewPath) { close(); return }
+            var name = newToolName.text.trim()
+            if (!name) { newToolName.forceActiveFocus(); return }
+            if (root.brushToolNames.indexOf(name) >= 0) { messageBox.warning("已存在同名工具"); return }
+            var updated = Object.assign({}, root.library.timelineEdits)
+            updated.customTools = (updated.customTools || []).concat([{ name: name, color: newToolColor.colors[newToolColor.currentIndex] }])
+            if (!root.library.saveTimelineData(updated)) { messageBox.error("无法保存工具，请检查标注目录。"); return }
+            root.brushIndex = root.allBrushTools.length - 1
+            annotationCanvas.eraserMode = false
+            close()
+        }
+        body: Column {
+            width: newToolPopup.availableWidth
+            spacing: 8
+            Text { text: "新增工具"; color: "#EEEEEE"; font.pixelSize: 16 }
+            Text { text: "为新的背景或器械定义名称与颜色"; color: "#999999"; font.pixelSize: 14 }
+            SegmentMenuInput { id: newToolName; width: parent.width; maximumLength: 24; placeholderText: "输入工具名称"; onAccepted: newToolPopup.save() }
+            ColorPickerSelect {
+                id: newToolColor
+                colors: ["#E8492F", "#F08A3C", "#F5A623", "#EFC93D", "#C3D94E", "#7DDC4A", "#4D94FF", "#F0A0B0"]
+            }
+            Row {
+                spacing: 8
+                anchors.right: parent.right
+                CustomButton { buttonWidth: 60; buttonHeight: 32; buttonRadius: 4; fontSize: 14; text: "取消"; backgroundColor: "#303030"; onClicked: newToolPopup.close() }
+                CustomButton { buttonWidth: 60; buttonHeight: 32; buttonRadius: 4; fontSize: 14; text: "保存"; onClicked: newToolPopup.save() }
             }
         }
     }
 
     Shortcut {
+        sequence: "Space"
+        context: Qt.WindowShortcut
+        enabled: root.playbackShortcutsEnabled()
+        onActivated: root.togglePlayback()
+    }
+
+    Shortcut {
+        sequence: "Left"
+        context: Qt.WindowShortcut
+        enabled: root.playbackShortcutsEnabled() && player.seekable && player.duration > 0
+        onActivated: root.stepVideoFrame(-1)
+    }
+
+    Shortcut {
+        sequence: "Right"
+        context: Qt.WindowShortcut
+        enabled: root.playbackShortcutsEnabled() && player.seekable && player.duration > 0
+        onActivated: root.stepVideoFrame(1)
+    }
+
+    Shortcut {
         sequence: "Ctrl+Z"
         context: Qt.WindowShortcut
-        enabled: root.annotateMode
+        enabled: root.annotateMode && !timelineAnnotations.editing
         onActivated: annotationCanvas.undoLastOperation()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+Z"
+        context: Qt.WindowShortcut
+        enabled: root.annotateMode && !timelineAnnotations.editing
+        onActivated: annotationCanvas.redoLastOperation()
+    }
+    Shortcut {
+        sequence: "Ctrl+Y"
+        context: Qt.WindowShortcut
+        enabled: root.annotateMode && !timelineAnnotations.editing
+        onActivated: annotationCanvas.redoLastOperation()
     }
 }

@@ -1,0 +1,10 @@
+TEMPLATE = app
+TARGET = deletion-tests
+QT += core gui qml quick testlib
+CONFIG += console c++14 testcase
+CONFIG -= app_bundle
+QMAKE_CXXFLAGS += /utf-8
+INCLUDEPATH += ../VideoAnnotation
+SOURCES += deletion-tests.cpp ../VideoAnnotation/InferenceController.cpp ../VideoAnnotation/FileHelper.cpp
+HEADERS += ../VideoAnnotation/InferenceController.h ../VideoAnnotation/FileHelper.h
+RESOURCES += ../VideoAnnotation/qml.qrc

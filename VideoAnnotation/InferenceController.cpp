@@ -19,6 +19,7 @@
 #include <QThread>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <QUuid>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -26,6 +27,8 @@
 #include <cmath>
 
 namespace {
+const auto modelSubdirectory = QStringLiteral("model/ours_xh55_inference");
+
 QString normalizedPath(const QString &path)
 {
     const QString trimmed = path.trimmed();
@@ -105,7 +108,7 @@ bool jsonStringList(const QJsonValue &value, QStringList *result)
 
 QString segmentationPresence(const QImage &image)
 {
-    // Match the 11 class colors defined by the delivered model's class_mapping.py.
+    // Match the 11 class colors in the XH55 model's class_mapping.py.
     static const QRgb colors[] = {
         qRgb(0, 0, 0), qRgb(255, 51, 51), qRgb(255, 102, 51),
         qRgb(255, 153, 51), qRgb(255, 187, 51), qRgb(255, 238, 51),
@@ -160,6 +163,7 @@ public:
     QStringList segmentationRows;
     QStringList actions;
     QStringList phases;
+    QStringList actionNames;
 
 protected:
     void run() override
@@ -218,6 +222,7 @@ protected:
             errorMessage = QStringLiteral("分析结果中的时间戳、动作和阶段数据不完整。");
             return;
         }
+        jsonStringList(manifest.value(QStringLiteral("actionNames")), &actionNames);
         QStringList savedSegmentation;
         const bool hasSegmentation = jsonStringList(
             manifest.value(QStringLiteral("segmentationRows")), &savedSegmentation) &&
@@ -260,12 +265,24 @@ protected:
     }
 };
 
+class HistoryCleanupThread : public QThread
+{
+public:
+    explicit HistoryCleanupThread(const QString &path, QObject *parent = nullptr)
+        : QThread(parent), directory(path) {}
+
+    QString directory;
+    bool succeeded = false;
+
+protected:
+    void run() override { succeeded = QDir(directory).removeRecursively(); }
+};
+
 InferenceController::InferenceController(QObject *parent)
     : QObject(parent)
 {
     const QString appDirectory = QCoreApplication::applicationDirPath();
-    const QString defaultModelRoot = QDir(appDirectory).filePath(
-        QStringLiteral("model/raft_slot_end_to_end"));
+    const QString defaultModelRoot = QDir(appDirectory).filePath(modelSubdirectory);
     QSettings settings;
     settings.remove(QStringLiteral("inference/modelRoot"));
     const double configuredFrameRate = settings.value(
@@ -366,6 +383,12 @@ InferenceController::~InferenceController()
         if (loader)
             delete loader.data();
     }
+    for (const QPointer<QThread> &cleanup : m_historyCleanupThreads) {
+        if (cleanup && cleanup->isRunning())
+            cleanup->wait();
+        if (cleanup)
+            delete cleanup.data();
+    }
     if (m_process.state() != QProcess::NotRunning) {
         m_process.kill();
         m_process.waitForFinished(3000);
@@ -417,37 +440,37 @@ bool InferenceController::validateModelRoot(QString *errorMessage) const
 {
     const QDir root(m_modelRoot);
     if (m_modelRoot.isEmpty() || !root.exists()) {
-        *errorMessage = QStringLiteral("程序目录中的模型工程不完整，请确认 model/raft_slot_end_to_end 文件夹已随程序一起分发。");
+        *errorMessage = QStringLiteral("程序目录中的 XH55 模型工程不完整，请确认 %1 文件夹已随程序一起分发。")
+                            .arg(modelSubdirectory);
         return false;
     }
 
     const QStringList requiredFiles{
         QStringLiteral("pre.py"),
+        QStringLiteral("inference/ours_network.py"),
+        QStringLiteral("inference/postprocess.py"),
+        QStringLiteral("inference/sparse_flow.py"),
         QStringLiteral("model/model.py"),
-        QStringLiteral("dataset.py"),
-        QStringLiteral("inference_dataset.py"),
-        QStringLiteral("class_mapping.py"),
-        QStringLiteral("utils.py"),
-        QStringLiteral("third_party/raft/core/raft.py"),
+        QStringLiteral("model/class_mapping.py"),
+        QStringLiteral("model/label_policy.py"),
+        QStringLiteral("model/label_schema.py"),
+        QStringLiteral("model/ConvGRU.py"),
+        QStringLiteral("model/knowledge_graph.py"),
+        QStringLiteral("model/resnet.py"),
+        QStringLiteral("raft_backend/core/raft.py"),
+        QStringLiteral("weights/best_model.ckpt"),
+        QStringLiteral("weights/best_action_joint.pth.tar"),
+        QStringLiteral("weights/best_action_joint.thresholds.json"),
+        QStringLiteral("weights/best_phase_finetuned_stable.pth.tar"),
         QStringLiteral("weights/raft-things.pth"),
-        QStringLiteral("weights/resnet18-5c106cde.pth"),
-        QStringLiteral("checkpoints/best_action_model.pth.tar")
     };
     QStringList missing;
     for (const QString &relativePath : requiredFiles) {
-        if (!QFileInfo::exists(root.filePath(relativePath)))
+        if (!QFileInfo(root.filePath(relativePath)).isFile())
             missing << relativePath;
     }
-    const bool hasPhaseCheckpoint =
-        QFileInfo::exists(root.filePath(QStringLiteral("checkpoints/best_phase_finetuned_stable.pth.tar"))) ||
-        QFileInfo::exists(root.filePath(QStringLiteral("checkpoints/best_phase.pth.tar")));
-    if (!hasPhaseCheckpoint)
-        missing << QStringLiteral("checkpoints/best_phase_finetuned_stable.pth.tar (或 best_phase.pth.tar)");
-    if (!QFileInfo::exists(root.filePath(QStringLiteral("checkpoints/best_model.ckpt"))))
-        missing << QStringLiteral("checkpoints/best_model.ckpt");
-
     if (!missing.isEmpty()) {
-        *errorMessage = QStringLiteral("模型工程不完整，缺少以下文件：\n%1")
+        *errorMessage = QStringLiteral("XH55 模型工程不完整，缺少以下文件：\n%1")
                             .arg(missing.join(QStringLiteral("\n")));
         return false;
     }
@@ -467,6 +490,7 @@ bool InferenceController::loadExistingAnalysis(const QString &videoPath)
     QStringList segmentationRows;
     QStringList actionRows;
     QStringList phaseRows;
+    QStringList actionNames;
 
     QFile latestFile(QDir(resultsRoot).filePath(QStringLiteral("latest.json")));
     if (latestFile.open(QIODevice::ReadOnly)) {
@@ -527,6 +551,7 @@ bool InferenceController::loadExistingAnalysis(const QString &videoPath)
                                 segmentationRows = savedSegmentation;
                             actionRows = savedActions;
                             phaseRows = savedPhases;
+                            jsonStringList(manifest.value(QStringLiteral("actionNames")), &actionNames);
                         } else {
                             frameUrls.clear();
                             segmentationRows.clear();
@@ -595,6 +620,11 @@ bool InferenceController::loadExistingAnalysis(const QString &videoPath)
             timestampsMs = candidateTimestamps;
             actionRows = candidateActions;
             phaseRows = candidatePhases;
+            QFile indexFile(QDir(runDirectory).filePath(QStringLiteral("analysis.json")));
+            if (indexFile.open(QIODevice::ReadOnly)) {
+                const auto manifest = QJsonDocument::fromJson(indexFile.readAll()).object();
+                jsonStringList(manifest.value(QStringLiteral("actionNames")), &actionNames);
+            }
             break;
         }
     }
@@ -603,7 +633,7 @@ bool InferenceController::loadExistingAnalysis(const QString &videoPath)
         return false;
 
     emit existingAnalysisLoaded(normalizedVideo, frameUrls, timestampsMs, segmentationRows,
-                                actionRows, phaseRows, resultDirectory);
+                                actionRows, phaseRows, resultDirectory, actionNames);
     return true;
 }
 
@@ -706,6 +736,110 @@ QVariantList InferenceController::analysisHistory() const
     return history;
 }
 
+QString InferenceController::deleteAnalysisHistory(const QString &resultDirectory)
+{
+    // Accept only a currently listed run directly below the application's results root.
+#ifdef Q_OS_WIN
+    constexpr Qt::CaseSensitivity pathCase = Qt::CaseInsensitive;
+#else
+    constexpr Qt::CaseSensitivity pathCase = Qt::CaseSensitive;
+#endif
+    const QVariantList history = analysisHistory();
+    const QString requested = QDir::cleanPath(QFileInfo(resultDirectory).absoluteFilePath());
+    QVariantMap selected;
+    for (const QVariant &value : history) {
+        const QVariantMap item = value.toMap();
+        if (QString::compare(QDir::cleanPath(item.value(QStringLiteral("resultDirectory")).toString()),
+                             requested, pathCase) == 0) {
+            selected = item;
+            break;
+        }
+    }
+    if (selected.isEmpty())
+        return QStringLiteral("该历史记录已不存在或无法删除，请刷新后重试。");
+
+    const QFileInfo runInfo(requested);
+    const QFileInfo hashInfo(runInfo.absolutePath());
+    const QDir resultsRoot(QDir(QStandardPaths::writableLocation(
+        QStandardPaths::AppDataLocation)).filePath(QStringLiteral("AIResults")));
+    const QString rootCanonical = QFileInfo(resultsRoot.absolutePath()).canonicalFilePath();
+    const QString hashCanonical = hashInfo.canonicalFilePath();
+    const QString runCanonical = runInfo.canonicalFilePath();
+    if (rootCanonical.isEmpty() || hashCanonical.isEmpty() || runCanonical.isEmpty() ||
+        hashInfo.isSymLink() || runInfo.isSymLink() || !runInfo.isDir() ||
+        QString::compare(QFileInfo(hashCanonical).absolutePath(), rootCanonical, pathCase) != 0 ||
+        QString::compare(QFileInfo(runCanonical).absolutePath(), hashCanonical, pathCase) != 0)
+        return QStringLiteral("分析结果目录无效，已取消删除。");
+
+    const QString latestPath = QDir(hashCanonical).filePath(QStringLiteral("latest.json"));
+    QFile latestFile(latestPath);
+    if (!latestFile.open(QIODevice::ReadOnly))
+        return QStringLiteral("无法读取分析结果索引，已取消删除。");
+    QJsonParseError error;
+    const QJsonDocument latestDocument = QJsonDocument::fromJson(latestFile.readAll(), &error);
+    latestFile.close();
+    if (error.error != QJsonParseError::NoError || !latestDocument.isObject())
+        return QStringLiteral("分析结果索引无效，已取消删除。");
+
+    const QString runName = runInfo.fileName();
+    const bool isLatest = latestDocument.object().value(QStringLiteral("resultDirectory")).toString() == runName;
+    QJsonObject replacement;
+    if (isLatest) {
+        // History is newest first and contains only complete, compatible runs.
+        for (const QVariant &value : history) {
+            const QString candidate = value.toMap().value(QStringLiteral("resultDirectory")).toString();
+            if (QString::compare(candidate, requested, pathCase) == 0 ||
+                QString::compare(QFileInfo(candidate).absolutePath(), hashInfo.absoluteFilePath(),
+                                 pathCase) != 0)
+                continue;
+            QFile candidateFile(QDir(candidate).filePath(QStringLiteral("analysis.json")));
+            if (!candidateFile.open(QIODevice::ReadOnly))
+                continue;
+            const QJsonDocument candidateDocument = QJsonDocument::fromJson(candidateFile.readAll());
+            if (candidateDocument.isObject()) {
+                replacement = candidateDocument.object();
+                break;
+            }
+        }
+    }
+
+    const QString pendingName = QStringLiteral("deleted_%1").arg(
+        QUuid::createUuid().toString(QUuid::WithoutBraces));
+    QDir hashDir(hashCanonical);
+    if (!hashDir.rename(runName, pendingName))
+        return QStringLiteral("无法移除分析结果，请检查文件是否被占用。");
+
+    if (isLatest && !(replacement.isEmpty() ? QFile::remove(latestPath)
+                                            : saveJsonFile(latestPath, replacement))) {
+        if (!hashDir.rename(pendingName, runName)) {
+            emit analysisHistoryChanged();
+            return QStringLiteral("更新结果索引失败，结果暂存于：%1")
+                .arg(hashDir.filePath(pendingName));
+        }
+        return QStringLiteral("无法更新分析结果索引，已取消删除。");
+    }
+
+    const QFileInfo pendingInfo(hashDir.filePath(pendingName));
+    const QString pendingCanonical = pendingInfo.canonicalFilePath();
+    emit analysisHistoryChanged();
+    if (pendingCanonical.isEmpty() || pendingInfo.isSymLink() ||
+        QString::compare(QFileInfo(pendingCanonical).absolutePath(), hashCanonical,
+                         pathCase) != 0) {
+        emit historyCleanupFailed(hashDir.filePath(pendingName));
+        return QString();
+    }
+    auto *cleanup = new HistoryCleanupThread(pendingCanonical, this);
+    m_historyCleanupThreads.append(cleanup);
+    connect(cleanup, &QThread::finished, this, [this, cleanup]() {
+        m_historyCleanupThreads.removeAll(QPointer<QThread>(cleanup));
+        if (!cleanup->succeeded)
+            emit historyCleanupFailed(cleanup->directory);
+        cleanup->deleteLater();
+    });
+    cleanup->start();
+    return QString();
+}
+
 bool InferenceController::loadAnalysisResult(const QString &videoPath, const QString &resultDirectory)
 {
     const QString normalizedVideo = normalizedPath(videoPath);
@@ -726,7 +860,7 @@ bool InferenceController::loadAnalysisResult(const QString &videoPath, const QSt
             if (loader->errorMessage.isEmpty()) {
                 emit existingAnalysisLoaded(normalizedVideo, loader->frameUrls, loader->timestamps,
                                             loader->segmentationRows, loader->actions, loader->phases,
-                                            loader->resultDirectory);
+                                            loader->resultDirectory, loader->actionNames);
             } else {
                 emit analysisLoadFailed(loader->errorMessage);
             }
@@ -826,8 +960,8 @@ bool InferenceController::start(const QString &videoPath)
     connect(job, &InferenceController::inferenceSucceeded, this,
             [this, job](const QString &path, const QStringList &frames, const QStringList &timestamps,
                         const QStringList &segmentation, const QStringList &actions,
-                        const QStringList &phases, const QString &resultDirectory) {
-        emit inferenceSucceeded(path, frames, timestamps, segmentation, actions, phases, resultDirectory);
+                        const QStringList &phases, const QString &resultDirectory, const QStringList &actionNames) {
+        emit inferenceSucceeded(path, frames, timestamps, segmentation, actions, phases, resultDirectory, actionNames);
         removeJob(job);
     });
     connect(job, &InferenceController::inferenceTaskFailed, this,
@@ -885,12 +1019,6 @@ bool InferenceController::startSingleJob(const QString &videoPath)
                                  .arg(modelReady ? QString() : QStringLiteral("\n当前模型工程也不完整：\n") + validationError));
         return false;
     }
-    m_ffprobePath = resolveExecutable(m_ffprobeExecutable, QStringLiteral("ffprobe"));
-    if (m_ffprobePath.isEmpty()) {
-        emit inferenceFailed(QStringLiteral("找不到 FFprobe。请在“运行设置”中配置 ffprobe.exe。%1")
-                                 .arg(modelReady ? QString() : QStringLiteral("\n当前模型工程也不完整：\n") + validationError));
-        return false;
-    }
     if (modelReady && m_pythonPath.isEmpty()) {
         emit inferenceFailed(QStringLiteral("找不到 Python。请在“运行设置”中配置已安装 PyTorch 依赖的 python.exe。"));
         return false;
@@ -921,36 +1049,44 @@ bool InferenceController::startSingleJob(const QString &videoPath)
     }
 
     m_log.clear();
-    m_probeOutput.clear();
+    m_extractionOutput.clear();
+    m_extractedPts.clear();
     m_timestampsMs.clear();
-    m_lastSelectedElapsedSeconds = -1.0;
     m_workDir->setAutoRemove(false); // Preserve failed runs and their inputs for diagnosis.
     if (!m_diagnosticPath.isEmpty()) {
         m_diagnosticPath.clear();
         emit diagnosticPathChanged();
     }
     m_cancelRequested = false;
-    m_stage = ProbingVideo;
+    m_stage = ExtractingFrames;
     setRunning(true);
-    if (!m_isWorker)
-        emit taskStatusChanged(m_videoPath, QStringLiteral("正在读取视频逐帧时间戳…"));
-    const QStringList arguments{
-        QStringLiteral("-v"), QStringLiteral("error"),
-        QStringLiteral("-select_streams"), QStringLiteral("v:0"),
-        QStringLiteral("-show_frames"),
-        QStringLiteral("-show_entries"), QStringLiteral("frame=best_effort_timestamp_time:frame_side_data="),
-        QStringLiteral("-of"), QStringLiteral("default=noprint_wrappers=1:nokey=1"), m_videoPath
-    };
-    setStatusText(modelReady ? QStringLiteral("正在读取视频逐帧时间戳…")
+    const QString extractionStatus = QStringLiteral("正在按 %1 帧/秒抽取视频帧…")
+        .arg(QString::number(m_frameRate, 'g', 6));
+    setStatusText(modelReady ? extractionStatus
                              : QStringLiteral("模型工程缺少文件，先抽取视频帧作为效果预览…"));
-    m_process.setProgram(m_ffprobePath);
+    if (!m_isWorker)
+        emit taskStatusChanged(m_videoPath, statusText());
+    const QString framePattern = QDir(m_inputRoot).filePath(QStringLiteral("%012d.jpg"));
+    const QStringList arguments{
+        QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("info"),
+        QStringLiteral("-y"), QStringLiteral("-i"), m_videoPath,
+        QStringLiteral("-map"), QStringLiteral("0:v:0"),
+        QStringLiteral("-fps_mode"), QStringLiteral("passthrough"),
+        // Keep the first source frame in each time bucket. The decoder supplies
+        // timestamps even for raw HEVC whose FFprobe frame PTS are absent.
+        QStringLiteral("-vf"),
+        QStringLiteral("settb=AVTB,select='isnan(prev_selected_t)+gt(floor((t-start_t)*%1+0.0001),floor((prev_selected_t-start_t)*%1+0.0001))',scale=960:540,showinfo")
+            .arg(QString::number(m_frameRate, 'g', 12)),
+        QStringLiteral("-q:v"), QStringLiteral("2"), framePattern
+    };
+    m_process.setProgram(m_ffmpegPath);
     m_process.setArguments(arguments);
     m_process.setWorkingDirectory(m_workPath);
-    if (QFileInfo(m_ffprobePath).isAbsolute()) {
+    if (QFileInfo(m_ffmpegPath).isAbsolute()) {
         QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
         QStringList pathEntries = environment.value(QStringLiteral("PATH")).split(
             QDir::listSeparator(), Qt::SkipEmptyParts);
-        const QString executableDirectory = QFileInfo(m_ffprobePath).absolutePath();
+        const QString executableDirectory = QFileInfo(m_ffmpegPath).absolutePath();
         if (!pathEntries.contains(executableDirectory, Qt::CaseInsensitive))
             pathEntries.prepend(executableDirectory);
         const QString runtimeLibraryBin = QFileInfo(m_pythonPath).isAbsolute()
@@ -976,11 +1112,6 @@ void InferenceController::launchInference()
     const QDir frameDir(m_inputRoot);
     const QStringList imageNames = frameDir.entryList(
         QStringList() << QStringLiteral("*.jpg"), QDir::Files, QDir::Name);
-    if (imageNames.size() < 3) {
-        finishFailure(QStringLiteral("视频抽取到 %1 帧；模型至少需要 3 帧。请确认视频包含有效画面。")
-                          .arg(imageNames.size()));
-        return;
-    }
     if (imageNames.size() != m_timestampsMs.size()) {
         finishFailure(QStringLiteral("抽取到 %1 帧，但视频时间戳有 %2 条，无法保证标注与视频帧对应。")
                           .arg(imageNames.size()).arg(m_timestampsMs.size()));
@@ -988,14 +1119,14 @@ void InferenceController::launchInference()
     }
 
     m_stage = RunningInference;
-    setStatusText(QStringLiteral("已抽取 %1 帧，正在运行 RAFT-Slot 推理…").arg(imageNames.size()));
+    setStatusText(QStringLiteral("已抽取 %1 帧，正在运行 XH55 推理…").arg(imageNames.size()));
     const QStringList arguments{
-        QStringLiteral("-u"), QDir(m_modelRoot).filePath(QStringLiteral("pre.py")),
-        QStringLiteral("--root"), m_inputRoot,
-        QStringLiteral("--ckpt_dir"), QDir(m_modelRoot).filePath(QStringLiteral("checkpoints")),
-        QStringLiteral("--save_root"), m_outputRoot,
-        QStringLiteral("--raft-root"), QDir(m_modelRoot).filePath(QStringLiteral("third_party/raft")),
-        QStringLiteral("--raft-checkpoint"), QDir(m_modelRoot).filePath(QStringLiteral("weights/raft-things.pth"))
+        QStringLiteral("-B"), QStringLiteral("-u"), QDir(m_modelRoot).filePath(QStringLiteral("pre.py")),
+        QStringLiteral("--input"), m_inputRoot,
+        QStringLiteral("--save-root"), m_outputRoot,
+        QStringLiteral("--profile"), QStringLiteral("XH55"),
+        QStringLiteral("--pad-start"),
+        QStringLiteral("--postprocess")
     };
     m_process.setProgram(m_pythonPath);
     m_process.setArguments(arguments);
@@ -1024,12 +1155,35 @@ void InferenceController::launchInference()
 
 void InferenceController::readProcessOutput()
 {
-    const QByteArray standardOutput = m_process.readAllStandardOutput();
-    if (m_stage == ProbingVideo)
-        m_probeOutput += standardOutput;
-    else
-        appendLog(standardOutput);
-    appendLog(m_process.readAllStandardError());
+    appendLog(m_process.readAllStandardOutput());
+    const QByteArray standardError = m_process.readAllStandardError();
+    if (m_stage == ExtractingFrames && !standardError.isEmpty()) {
+        m_extractionOutput += standardError;
+        // Parse showinfo line by line to keep memory bounded even for long
+        // videos extracted at high frame rates.
+        static const QRegularExpression ptsExpression(QStringLiteral("\\bpts:\\s*(-?\\d+)"));
+        auto collectPtsFromLine = [this](const QByteArray &line) {
+            const QRegularExpressionMatch match = ptsExpression.match(QString::fromLatin1(line));
+            if (!match.hasMatch())
+                return;
+            bool valid = false;
+            const qint64 microseconds = match.captured(1).toLongLong(&valid);
+            if (valid)
+                m_extractedPts.append(microseconds / 1000000.0);
+        };
+        int newline = -1;
+        while ((newline = m_extractionOutput.indexOf('\n')) >= 0) {
+            collectPtsFromLine(m_extractionOutput.left(newline));
+            m_extractionOutput.remove(0, newline + 1);
+        }
+        if (m_extractionOutput.size() > 65536)
+            m_extractionOutput = m_extractionOutput.right(65536);
+        if (m_process.state() == QProcess::NotRunning && !m_extractionOutput.isEmpty()) {
+            collectPtsFromLine(m_extractionOutput);
+            m_extractionOutput.clear();
+        }
+    }
+    appendLog(standardError);
     if (m_stage == RunningInference) {
         const QStringList lines = QString::fromUtf8(m_log).split(
             QRegularExpression(QStringLiteral("[\r\n]+")), Qt::SkipEmptyParts);
@@ -1058,11 +1212,8 @@ void InferenceController::handleProcessFinished(int exitCode, QProcess::ExitStat
         return;
     }
     if (exitStatus != QProcess::NormalExit || exitCode != 0) {
-        const QString stageName = m_stage == ProbingVideo
-                                      ? QStringLiteral("视频时间戳读取")
-                                      : (m_stage == ExtractingFrames
-                                             ? QStringLiteral("视频帧抽取")
-                                             : QStringLiteral("模型推理"));
+        const QString stageName = m_stage == ExtractingFrames
+            ? QStringLiteral("视频帧抽取") : QStringLiteral("模型推理");
         QString message = QStringLiteral("%1失败（退出码 %2）。")
                               .arg(stageName).arg(exitCode);
         const QString detail = logTail();
@@ -1072,107 +1223,31 @@ void InferenceController::handleProcessFinished(int exitCode, QProcess::ExitStat
         return;
     }
 
-    if (m_stage == ProbingVideo) {
-        const QStringList timestampLines = QString::fromLatin1(m_probeOutput)
-                                               .split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
-        if (timestampLines.size() < 3) {
-            finishFailure(QStringLiteral("无法读取至少 3 个视频帧时间戳。请检查视频文件和 FFprobe 输出。"));
-            return;
-        }
-        bool firstValid = false;
-        const QString firstValue = timestampLines.constFirst().section(QLatin1Char(','), 0, 0).trimmed();
-        const double firstSeconds = firstValue.toDouble(&firstValid);
-        if (!firstValid) {
-            finishFailure(QStringLiteral("视频首帧时间戳无效：%1").arg(firstValue));
-            return;
-        }
-        qint64 previousMs = -1;
-        QStringList timestampFileLines;
-        timestampFileLines.reserve(timestampLines.size());
-        for (int i = 0; i < timestampLines.size(); ++i) {
-            bool valid = false;
-            const QString timestampValue = timestampLines.at(i).section(QLatin1Char(','), 0, 0).trimmed();
-            const double seconds = timestampValue.toDouble(&valid);
-            if (!valid) {
-                finishFailure(QStringLiteral("第 %1 帧时间戳无效：%2").arg(i + 1).arg(timestampValue));
-                return;
-            }
-            const qint64 milliseconds = qMax<qint64>(0, qRound64((seconds - firstSeconds) * 1000.0));
-            if (milliseconds < previousMs) {
-                finishFailure(QStringLiteral("视频逐帧时间戳不是非递减顺序，拒绝错配分割结果。"));
-                return;
-            }
-            previousMs = milliseconds;
-            const double elapsedSeconds = qMax(0.0, seconds - firstSeconds);
-            const double intervalSeconds = 1.0 / m_frameRate;
-            const bool selectFrame = m_timestampsMs.isEmpty() ||
-                elapsedSeconds - m_lastSelectedElapsedSeconds >= intervalSeconds - 1e-9;
-            if (selectFrame) {
-                m_timestampsMs << QString::number(milliseconds);
-                timestampFileLines << QString::number(milliseconds);
-                m_lastSelectedElapsedSeconds = elapsedSeconds;
-            }
-        }
-        if (m_timestampsMs.size() < 3) {
-            finishFailure(QStringLiteral("按当前帧率仅能抽取 %1 帧，至少需要 3 帧。请提高帧率（帧/秒）。")
-                               .arg(m_timestampsMs.size()));
-            return;
-        }
-        QFile timestampFile(QDir(m_workPath).filePath(QStringLiteral("frame_timestamps.csv")));
-        if (!timestampFile.open(QIODevice::WriteOnly | QIODevice::Text) ||
-            timestampFile.write((timestampFileLines.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8()) < 0) {
-            finishFailure(QStringLiteral("无法临时保存逐帧时间戳。"));
-            return;
-        }
-        timestampFile.close();
-        const QString framePattern = QDir(m_inputRoot).filePath(QStringLiteral("%012d.jpg"));
-        const QStringList arguments{
-            QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error"),
-            QStringLiteral("-y"), QStringLiteral("-i"), m_videoPath,
-            QStringLiteral("-map"), QStringLiteral("0:v:0"),
-            QStringLiteral("-fps_mode"), QStringLiteral("passthrough"),
-            // Use the same timestamp selection as the probe pass, without duplicating source frames.
-            QStringLiteral("-vf"),
-            QStringLiteral("select='isnan(prev_selected_t)+gte(t-prev_selected_t\\,%1)',scale=960:540")
-                .arg(QString::number(1.0 / m_frameRate, 'g', 12)),
-            QStringLiteral("-q:v"), QStringLiteral("2"), framePattern
-        };
-        m_stage = ExtractingFrames;
-        setStatusText(QStringLiteral("正在按 %1 帧/秒抽取视频帧…")
-                          .arg(QString::number(m_frameRate, 'g', 6)));
-        m_process.setProgram(m_ffmpegPath);
-        m_process.setArguments(arguments);
-        if (QFileInfo(m_ffmpegPath).isAbsolute()) {
-            QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-            QStringList pathEntries = environment.value(QStringLiteral("PATH")).split(
-                QDir::listSeparator(), Qt::SkipEmptyParts);
-            const QString executableDirectory = QFileInfo(m_ffmpegPath).absolutePath();
-            if (!pathEntries.contains(executableDirectory, Qt::CaseInsensitive))
-                pathEntries.prepend(executableDirectory);
-            const QString runtimeLibraryBin = QFileInfo(m_pythonPath).isAbsolute()
-                ? QDir(QFileInfo(m_pythonPath).absolutePath()).filePath(QStringLiteral("Library/bin"))
-                : QString();
-            const QString appRuntimeLibraryBin = QDir(QCoreApplication::applicationDirPath())
-                .filePath(QStringLiteral("runtime/inference-env/Library/bin"));
-            if (QFileInfo(runtimeLibraryBin).isDir()
-                && !pathEntries.contains(runtimeLibraryBin, Qt::CaseInsensitive))
-                pathEntries.prepend(runtimeLibraryBin);
-            if (QFileInfo(appRuntimeLibraryBin).isDir()
-                && !pathEntries.contains(appRuntimeLibraryBin, Qt::CaseInsensitive))
-                pathEntries.prepend(appRuntimeLibraryBin);
-            environment.insert(QStringLiteral("PATH"), pathEntries.join(QDir::listSeparator()));
-            m_process.setProcessEnvironment(environment);
-        }
-        m_process.start();
-        return;
-    }
-
     if (m_stage == ExtractingFrames) {
         const QStringList sampledFrames = QDir(m_inputRoot).entryList(
             QStringList() << QStringLiteral("*.jpg"), QDir::Files, QDir::Name);
         if (sampledFrames.isEmpty()) {
             finishFailure(QStringLiteral("每秒抽帧没有生成任何视频帧。"));
             return;
+        }
+        if (m_extractedPts.size() != sampledFrames.size()) {
+            finishFailure(QStringLiteral("按所选帧率提取到 %1 帧，但 FFmpeg 记录到 %2 个对应时间戳。")
+                              .arg(sampledFrames.size()).arg(m_extractedPts.size()));
+            return;
+        }
+        m_timestampsMs.clear();
+        m_timestampsMs.reserve(m_extractedPts.size());
+        const double firstExtractedPts = m_extractedPts.constFirst();
+        qint64 previousMs = -1;
+        for (double pts : m_extractedPts) {
+            const qint64 milliseconds = qMax<qint64>(
+                0, qRound64((pts - firstExtractedPts) * 1000.0));
+            if (milliseconds < previousMs) {
+                finishFailure(QStringLiteral("FFmpeg 输出的视频帧时间戳顺序异常，无法安全关联分割结果。"));
+                return;
+            }
+            m_timestampsMs << QString::number(milliseconds);
+            previousMs = milliseconds;
         }
         if (sampledFrames.size() != m_timestampsMs.size()) {
             finishFailure(QStringLiteral("按所选帧率提取到 %1 帧，但时间戳匹配到 %2 帧。")
@@ -1203,32 +1278,26 @@ void InferenceController::finishSuccess()
 {
     if (!m_isWorker)
         emit taskStatusChanged(m_videoPath, QStringLiteral("正在整理分析结果…"));
-    QStringList labelDirs;
-    QDirIterator it(m_outputRoot, QStringList() << QStringLiteral("label"),
-                    QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        const QString path = it.next();
-        if (!QDir(path).entryList(QStringList() << QStringLiteral("*.png"), QDir::Files).isEmpty())
-            labelDirs << path;
-    }
-    if (labelDirs.size() != 1) {
-        finishFailure(labelDirs.isEmpty()
-                          ? QStringLiteral("推理结束，但没有找到 label 分割结果目录。")
-                          : QStringLiteral("本次推理产生了多个病例结果目录，无法自动匹配当前视频。"));
+    const QDir outputCase(QDir(m_outputRoot).filePath(QDir(m_inputRoot).dirName()));
+    const auto summary = QJsonDocument::fromJson(
+        readTextFile(outputCase.filePath(QStringLiteral("DONE.json"))).toUtf8()).object();
+    const int frameCount = m_timestampsMs.size();
+    QStringList actionNames;
+    if (summary.value(QStringLiteral("profile")).toString() != QStringLiteral("XH55") ||
+        summary.value(QStringLiteral("sampled_frames")).toInt() != frameCount ||
+        summary.value(QStringLiteral("predicted_frames")).toInt() != frameCount ||
+        summary.value(QStringLiteral("postprocess")).toObject().value(QStringLiteral("status")).toString() !=
+            QStringLiteral("applied") ||
+        !jsonStringList(summary.value(QStringLiteral("action_names")), &actionNames) || actionNames.size() != 9) {
+        finishFailure(QStringLiteral("XH55 完成记录（DONE.json）不完整，无法确认推理结果与抽帧匹配。"));
         return;
     }
 
-    const QString labelDir = labelDirs.constFirst();
-    const QString outputCaseDir = QFileInfo(labelDir).dir().absolutePath();
-    const QString actionDir = QDir(outputCaseDir).filePath(QStringLiteral("action"));
-    const QString phaseDir = QDir(outputCaseDir).filePath(QStringLiteral("phase"));
+    const QString labelDir = outputCase.filePath(QStringLiteral("label"));
+    const QString actionDir = outputCase.filePath(QStringLiteral("action"));
+    const QString phaseDir = outputCase.filePath(QStringLiteral("phase"));
     const QStringList labelNames = QDir(labelDir).entryList(
-        QStringList() << QStringLiteral("*.png") << QStringLiteral("*.jpg") << QStringLiteral("*.jpeg"),
-        QDir::Files, QDir::Name);
-    if (labelNames.isEmpty()) {
-        finishFailure(QStringLiteral("推理没有生成任何分割图片。"));
-        return;
-    }
+        QStringList() << QStringLiteral("*.png"), QDir::Files, QDir::Name);
     const QStringList inputNames = QDir(m_inputRoot).entryList(
         QStringList() << QStringLiteral("*.jpg"), QDir::Files, QDir::Name);
     if (labelNames.size() != inputNames.size()) {
@@ -1250,14 +1319,16 @@ void InferenceController::finishSuccess()
     segmentationRows.reserve(labelNames.size());
     actionRows.reserve(labelNames.size());
     phaseRows.reserve(labelNames.size());
+    const QRegularExpression actionPattern(QStringLiteral("^[01](?:\\s+[01]){8}$"));
+    const QRegularExpression phasePattern(QStringLiteral("^[0-6]$"));
     for (const QString &name : labelNames) {
         const QString stem = QFileInfo(name).completeBaseName();
         const QString actionText = readTextFile(
             QDir(actionDir).filePath(stem + QStringLiteral(".txt")));
         const QString phaseText = readTextFile(
             QDir(phaseDir).filePath(stem + QStringLiteral(".txt")));
-        if (actionText.isEmpty() || phaseText.isEmpty()) {
-            finishFailure(QStringLiteral("推理生成了分割图，但帧 %1 缺少 action 或 phase TXT 结果。")
+        if (!actionPattern.match(actionText).hasMatch() || !phasePattern.match(phaseText).hasMatch()) {
+            finishFailure(QStringLiteral("帧 %1 的动作或阶段结果缺失或格式无效。")
                               .arg(stem));
             return;
         }
@@ -1347,6 +1418,8 @@ void InferenceController::finishSuccess()
     manifest.insert(QStringLiteral("segmentationRows"), stringListToJson(segmentationRows));
     manifest.insert(QStringLiteral("actionRows"), stringListToJson(actionRows));
     manifest.insert(QStringLiteral("phaseRows"), stringListToJson(phaseRows));
+    manifest.insert(QStringLiteral("actionNames"), stringListToJson(actionNames));
+    manifest.insert(QStringLiteral("modelProfile"), summary.value(QStringLiteral("profile")));
     if (!saveJsonFile(QDir(resultDir).filePath(QStringLiteral("analysis.json")), manifest) ||
         !saveJsonFile(QDir(resultsRoot).filePath(QStringLiteral("latest.json")), manifest)) {
         finishFailure(QStringLiteral("推理结果已生成，但保存结果索引失败；本次结果仍在：%1").arg(resultDir));
@@ -1365,7 +1438,7 @@ void InferenceController::finishSuccess()
     }
     emit analysisHistoryChanged();
     emit inferenceSucceeded(video, frameUrls, m_timestampsMs, segmentationRows,
-                            actionRows, phaseRows, resultDir);
+                            actionRows, phaseRows, resultDir, actionNames);
 }
 
 void InferenceController::finishFramePreview()
@@ -1474,8 +1547,6 @@ void InferenceController::finishFailure(const QString &message)
             diagnosticFile.write(message.toUtf8());
             diagnosticFile.write("\n\nprocess output (tail):\n");
             diagnosticFile.write(m_log);
-            diagnosticFile.write("\n\nffprobe output (tail):\n");
-            diagnosticFile.write(m_probeOutput.right(60000));
             diagnosticFile.close();
         }
         delete m_workDir; // Keep failed input frames and diagnostics for troubleshooting.

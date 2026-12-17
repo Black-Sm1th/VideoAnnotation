@@ -7,6 +7,7 @@
         <file>qml/components/DialogHeader.qml</file>
         <file>qml/components/qmldir</file>
         <file>qml/components/CustomButton.qml</file>
+        <file>qml/components/AnchoredPopup.qml</file>
         <file alias="components/qmldir">qml/components/qmldir</file>
         <file alias="components/CustomButton.qml">qml/components/CustomButton.qml</file>
         <file>qml/components/DatePicker.qml</file>
@@ -18,13 +19,17 @@
         <file>images/titileIcon.png</file>
         <file>qml/VideoMaterialList.qml</file>
         <file>qml/HistoryList.qml</file>
+        <file>qml/MasterShotView.qml</file>
         <file>images/magic.png</file>
         <file>images/upload.png</file>
         <file>images/video.png</file>
         <file>images/delete.png</file>
-        <file>qml/components/ImageButton.qml</file>
         <file>images/clock.png</file>
         <file>qml/VideoPlayer.qml</file>
+        <file>qml/TimelineAnnotations.qml</file>
+        <file>qml/TimelineButton.qml</file>
+        <file>qml/SegmentMenuRow.qml</file>
+        <file>qml/SegmentMenuInput.qml</file>
         <file>images/videoEmpty.png</file>
         <file>images/edit.png</file>
         <file>qml/components/DropdownSelect.qml</file>

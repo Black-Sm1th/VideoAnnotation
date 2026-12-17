@@ -94,7 +94,7 @@ Item {
                 id: messageText
                 text: message
                 font.family: "Alibaba PuHuiTi 3.0"
-                font.pixelSize: 14
+                font.pixelSize: 16
                 color: textColor
                 anchors.horizontalCenter: parent.horizontalCenter
                 horizontalAlignment: Text.AlignHCenter

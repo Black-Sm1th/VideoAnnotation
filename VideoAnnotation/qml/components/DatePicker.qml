@@ -13,8 +13,8 @@ Rectangle {
     z: datePickerOpen ? 10000 : 1
     
     // 可配置属性
-    property int dropdownWidth: 110
-    property int dropdownHeight: 29
+    property int dropdownWidth: 130
+    property int dropdownHeight: 32
     property color backgroundColor: "#2A2A2B"
     property color borderColor: "#414143"
     property color hoverColor: "#353535"
@@ -51,7 +51,7 @@ Rectangle {
             id: displayText
             text: currentText
             font.family: "Alibaba PuHuiTi 3.0"
-            font.pixelSize: 14
+            font.pixelSize: 16
             color: "#E6E6E6"
             anchors.verticalCenter: parent.verticalCenter
             elide: Text.ElideRight
@@ -109,12 +109,13 @@ Rectangle {
     }
     
     // 日期选择弹窗
-    Popup {
+    AnchoredPopup {
         id: datePickerPopup
-        width: 280
-        height: 320
-        x: dropdownWidth - width
-        y: datePickerContainer.height + 2
+        objectName: "datePickerPopup"
+        anchorItem: datePickerContainer
+        horizontalAlignment: Qt.AlignRight
+        preferredWidth: 300
+        padding: 24
         visible: datePickerOpen
         modal: false
         focus: false
@@ -132,9 +133,8 @@ Rectangle {
             radius: 6
         }
         
-        Column {
-            anchors.fill: parent
-            anchors.margins: 12
+        body: Column {
+            width: datePickerPopup.availableWidth
             spacing: 8
             
             // 头部操作区域
@@ -144,7 +144,7 @@ Rectangle {
                 Text {
                     text: qsTr("选择日期")
                     font.family: "Alibaba PuHuiTi 3.0"
-                    font.pixelSize: 14
+                    font.pixelSize: 16
                     font.weight: Font.Medium
                     color: "#E6E6E6"
                     anchors.verticalCenter: parent.verticalCenter
@@ -162,7 +162,7 @@ Rectangle {
                     buttonHeight: 24
                     backgroundColor: "#FF5132"
                     textColor: "#ffffff"
-                    fontSize: 14
+                    fontSize: 16
                     buttonRadius: 4
                     borderWidth: 0
                     onClicked: {
@@ -205,7 +205,7 @@ Rectangle {
                             borderColor: "transparent"
                             textColor: "#B8B8B8"
                             hoverTextColor: "#FFFFFF"
-                            fontSize: 12
+                            fontSize: 14
                             buttonRadius: 2
                             
                             onClicked: {
@@ -218,9 +218,9 @@ Rectangle {
                             id: yearText
                             text: calendar.currentYear
                             font.family: "Alibaba PuHuiTi 3.0"
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             color: "#E6E6E6"
-                            width: 30
+                            width: 40
                             horizontalAlignment: Text.AlignHCenter
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -233,7 +233,7 @@ Rectangle {
                             borderColor: "transparent"
                             textColor: "#B8B8B8"
                             hoverTextColor: "#FFFFFF"
-                            fontSize: 12
+                            fontSize: 14
                             buttonRadius: 2
                             
                             onClicked: {
@@ -265,7 +265,7 @@ Rectangle {
                             borderColor: "transparent"
                             textColor: "#B8B8B8"
                             hoverTextColor: "#FFFFFF"
-                            fontSize: 12
+                            fontSize: 14
                             buttonRadius: 2
                             
                             onClicked: {
@@ -283,9 +283,9 @@ Rectangle {
                             id: monthText
                             text: calendar.currentMonth + qsTr("月")
                             font.family: "Alibaba PuHuiTi 3.0"
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             color: "#E6E6E6"
-                            width: 30
+                            width: 40
                             horizontalAlignment: Text.AlignHCenter
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -298,7 +298,7 @@ Rectangle {
                             borderColor: "transparent"
                             textColor: "#B8B8B8"
                             hoverTextColor: "#FFFFFF"
-                            fontSize: 12
+                            fontSize: 14
                             buttonRadius: 2
                             
                             onClicked: {
@@ -332,7 +332,7 @@ Rectangle {
                         Text {
                             text: modelData
                             font.family: "Alibaba PuHuiTi 3.0"
-                            font.pixelSize: 11
+                            font.pixelSize: 14
                             font.weight: Font.Medium
                             color: "#A0A0A0"
                             anchors.centerIn: parent
@@ -421,7 +421,7 @@ Rectangle {
                         Text {
                             text: modelData.day
                             font.family: "Alibaba PuHuiTi 3.0"
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             color: {
                             if (!modelData.isCurrentMonth) return "#666666"
                                 if (modelData.day === calendar.selectedDay && modelData.month === calendar.currentMonth && modelData.year === calendar.currentYear) return "#FFFFFF"
@@ -464,7 +464,7 @@ Rectangle {
                 from: 0.8
                 to: 1.0
                 duration: 150
-                easing.type: Easing.OutBack
+                easing.type: Easing.OutCubic
             }
         }
         

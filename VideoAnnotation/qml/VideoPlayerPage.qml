@@ -177,7 +177,7 @@ Item {
                     text: snapshotDir === "" ? qsTr("未设置截图目录")
                                              : qsTr("保存至：") + snapshotDir
                     color: "#6B7280"
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     elide: Text.ElideMiddle
                     Layout.maximumWidth: 360
                 }
@@ -203,7 +203,7 @@ Item {
                 visible: !player.hasVideo && player.source.toString() === ""
                 text: qsTr("点击左上角\"加载视频\"开始")
                 color: "#9CA3AF"
-                font.pixelSize: 16
+                font.pixelSize: 18
             }
 
             // 截图反馈：屏幕短暂闪白
@@ -243,7 +243,7 @@ Item {
                     Text {
                         text: formatTime(player.position)
                         color: "#374151"
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                         Layout.preferredWidth: 64
                         horizontalAlignment: Text.AlignRight
                     }
@@ -273,7 +273,7 @@ Item {
                     Text {
                         text: formatTime(player.duration)
                         color: "#374151"
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                         Layout.preferredWidth: 64
                     }
                 }
@@ -325,7 +325,7 @@ Item {
                     Text {
                         text: qsTr("音量")
                         color: "#374151"
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                     }
 
                     Slider {

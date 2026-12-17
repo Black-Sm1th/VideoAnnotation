@@ -10,6 +10,7 @@ Item {
     property real position: 0
     // 是否允许交互（拖动 / 点击跳转）
     property bool seekable: false
+    property real trackLeftMargin: 12
 
     // 颜色与样式
     property color barColor: "#0F1722"
@@ -30,7 +31,7 @@ Item {
     // 对外发出 seek 请求（毫秒）
     signal seekRequested(real ms)
 
-    implicitHeight: 56
+    implicitHeight: 64
 
     // 当前播放头实际所处位置（毫秒）：拖动中用临时值，否则跟随播放器
     readonly property real effectivePosition:
@@ -53,9 +54,9 @@ Item {
     function _calculateMajorInterval(durationMs, widthPx) {
         if (durationMs <= 0 || widthPx <= 0) return 10000
 
-        // Leave roughly 85 px between labels. Round upward to familiar 1/2/5
+        // Leave roughly 105 px between labels. Round upward to familiar 1/2/5
         // intervals so both short and multi-hour videos get a readable scale.
-        var targetInterval = durationMs / Math.max(1, Math.floor(widthPx / 85))
+        var targetInterval = durationMs / Math.max(1, Math.floor(widthPx / 105))
         var magnitude = Math.pow(10, Math.floor(Math.log(targetInterval) / Math.LN10))
         var normalized = targetInterval / magnitude
         var niceInterval = normalized <= 1 ? 1
@@ -98,7 +99,7 @@ Item {
     Item {
         id: trackArea
         anchors.fill: parent
-        anchors.leftMargin: 12
+        anchors.leftMargin: root.trackLeftMargin
         anchors.rightMargin: 12
 
         Canvas {
@@ -137,7 +138,7 @@ Item {
 
                 if (dur <= 0) return
 
-                ctx.font = "11px \"Alibaba PuHuiTi 3.0\""
+                ctx.font = "14px \"Alibaba PuHuiTi 3.0\""
                 ctx.textAlign = "center"
                 ctx.textBaseline = "top"
 

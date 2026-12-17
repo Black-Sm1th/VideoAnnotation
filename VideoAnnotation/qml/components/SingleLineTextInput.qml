@@ -12,7 +12,7 @@ Rectangle {
     property color backgroundColor: "#F5F5F5"
     property color textColor: "#D9000000"
     property color placeholderColor: "#40000000"
-    property int fontSize: 16
+    property int fontSize: 18
     property string placeholderText: qsTr("请输入...")
     property int borderWidth: 1
     property int inputRadius: 8

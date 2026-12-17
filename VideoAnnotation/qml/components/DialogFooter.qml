@@ -29,7 +29,7 @@ Item {
             buttonWidth: 84
             buttonHeight: 34
             text: root.acceptText
-            fontSize: 13
+            fontSize: 15
             buttonRadius: 6
             borderWidth: 0
             backgroundColor: "#3C7EFF"
@@ -42,7 +42,7 @@ Item {
             buttonWidth: 84
             buttonHeight: 34
             text: root.rejectText
-            fontSize: 13
+            fontSize: 15
             buttonRadius: 6
             borderWidth: 1
             borderColor: "#4A4A4C"

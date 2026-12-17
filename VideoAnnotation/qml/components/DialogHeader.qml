@@ -16,7 +16,7 @@ Rectangle {
         text: root.titleText
         color: "#F2F2F2"
         font.family: "Alibaba PuHuiTi 3.0"
-        font.pixelSize: 15
+        font.pixelSize: 17
         font.weight: Font.Medium
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight

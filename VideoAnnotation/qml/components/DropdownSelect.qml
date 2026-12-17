@@ -1,12 +1,13 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
-import QtQuick.Window 2.15
 
 Item {
     id: root
 
     property var model: []
+    property var itemColors: []
     property int currentIndex: 0
+    property bool selectLocally: true
     property string currentText: model.length > 0 ? model[currentIndex] : ""
     property color textColor: "#E6E6E6"
     property color hoverColor: "#353535"
@@ -14,7 +15,7 @@ Item {
     property color popupBorderColor: "#414143"
     property color popupBackgroundColor: "#2A2A2B"
     property color selectedItemColor: "#353A45"
-    property int fontSize: 14
+    property int fontSize: 16
     property int dropdownRadius: 8
     property int itemHeight: 36
     property color borderColor: "transparent"
@@ -27,13 +28,6 @@ Item {
     property int popupMaxWidth: 320
     /// 弹出层内容区最大高度，超出则出现纵向滚动条
     property int popupMaxHeight: 280
-
-    readonly property int contentListHeight: {
-        var n = model.length
-        if (n <= 0)
-            return itemHeight
-        return n * itemHeight + Math.max(0, n - 1) * 2
-    }
 
     signal selected(int index, string text)
 
@@ -147,32 +141,25 @@ Item {
             if (textMetrics.width > maxW)
                 maxW = textMetrics.width
         }
-        popup.maxItemWidth = maxW + 24
+        popup.maxItemWidth = maxW + (itemColors.length ? 40 : 24)
     }
 
     onModelChanged: calcMaxItemWidth()
+    onItemColorsChanged: calcMaxItemWidth()
     Component.onCompleted: calcMaxItemWidth()
 
-    Popup {
+    AnchoredPopup {
         id: popup
-        x: 0
-        width: Math.min(root.popupMaxWidth, Math.max(root.width, maxItemWidth + 16))
+        objectName: "dropdownPopup"
+        anchorItem: root
+        horizontalAlignment: Qt.AlignLeft
+        preferredWidth: Math.min(root.popupMaxWidth, Math.max(root.width, maxItemWidth + 16))
+        preferredHeight: Math.min(root.popupMaxHeight, Math.max(root.itemHeight, popupColumn.implicitHeight))
+                         + topPadding + bottomPadding
+        gap: 4
         padding: 4
 
         property real maxItemWidth: 0
-
-        function calcY() {
-            var globalPos = root.mapToItem(null, 0, 0)
-            var windowH = root.Window.height || 800
-            var scrollH = Math.min(root.popupMaxHeight, Math.max(root.itemHeight, root.contentListHeight))
-            var popupH = scrollH + padding * 2
-            if (globalPos.y + root.height + 4 + popupH > windowH)
-                return -popupH - 4
-            return root.height + 4
-        }
-
-        y: calcY()
-        onAboutToShow: y = calcY()
 
         background: Rectangle {
             radius: 6
@@ -181,72 +168,73 @@ Item {
             border.width: 1
         }
 
-        contentItem: ScrollView {
-            id: popupScroll
-            clip: true
-            width: popup.width - 8
-            height: Math.min(root.popupMaxHeight, Math.max(root.itemHeight, root.contentListHeight))
-            ScrollBar.vertical.policy: ScrollBar.AsNeeded
+        body: Column {
+            id: popupColumn
+            spacing: 2
+            width: popup.availableWidth
 
-            Column {
-                id: popupColumn
-                spacing: 2
-                width: popup.width - 8
+            Repeater {
+                model: root.model
 
-                Repeater {
-                    model: root.model
+                delegate: Rectangle {
+                    width: popupColumn.width
+                    height: root.itemHeight
+                    radius: 6
+                    color: itemMouse.pressed ? root.pressedColor
+                         : index === root.currentIndex ? root.selectedItemColor
+                         : itemMouse.containsMouse ? root.hoverColor
+                         : (index % 2 === 0 ? "#2A2A2B" : "#252526")
 
-                    delegate: Rectangle {
-                        width: popupColumn.width
-                        height: root.itemHeight
-                        radius: 6
-                        color: itemMouse.pressed ? root.pressedColor
-                             : index === root.currentIndex ? root.selectedItemColor
-                             : itemMouse.containsMouse ? root.hoverColor
-                             : (index % 2 === 0 ? "#2A2A2B" : "#252526")
+                    Behavior on color {
+                        ColorAnimation { duration: 100 }
+                    }
 
-                        Behavior on color {
-                            ColorAnimation { duration: 100 }
-                        }
+                    Row {
+                        spacing: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: 8
+                        width: parent.width - 16
 
-                        Row {
-                            spacing: 6
+                        Image {
+                            source: root.icon
+                            width: root.iconSize
+                            height: root.iconSize
                             anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.leftMargin: 8
-                            width: parent.width - 16
-
-                            Image {
-                                source: root.icon
-                                width: root.iconSize
-                                height: root.iconSize
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: root.icon !== ""
-                                fillMode: Image.PreserveAspectFit
-                                sourceSize: Qt.size(root.iconSize, root.iconSize)
-                            }
-
-                            Text {
-                                text: modelData
-                                width: Math.max(0, parent.width - (root.icon !== "" ? root.iconSize + 6 : 0))
-                                elide: Text.ElideRight
-                                font.pixelSize: root.fontSize
-                                font.family: "Alibaba PuHuiTi 3.0"
-                                color: root.textColor
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
+                            visible: root.icon !== ""
+                            fillMode: Image.PreserveAspectFit
+                            sourceSize: Qt.size(root.iconSize, root.iconSize)
+                        }
+                        Rectangle {
+                            width: visible ? 9 : 0
+                            height: 9
+                            radius: 5
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: index < root.itemColors.length
+                            color: visible ? root.itemColors[index] : "transparent"
                         }
 
-                        MouseArea {
-                            id: itemMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                root.currentIndex = index
-                                root.selected(index, modelData)
-                                popup.close()
-                            }
+                        Text {
+                            text: modelData
+                            width: Math.max(0, parent.width - (root.icon !== "" ? root.iconSize + 6 : 0)
+                                            - (index < root.itemColors.length ? 15 : 0))
+                            elide: Text.ElideRight
+                            font.pixelSize: root.fontSize
+                            font.family: "Alibaba PuHuiTi 3.0"
+                            color: root.textColor
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+
+                    MouseArea {
+                        id: itemMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (root.selectLocally) root.currentIndex = index
+                            root.selected(index, modelData)
+                            popup.close()
                         }
                     }
                 }

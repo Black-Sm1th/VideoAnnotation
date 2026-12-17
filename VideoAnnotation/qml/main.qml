@@ -12,20 +12,68 @@ ApplicationWindow {
     visible: true
     width: 1920
     height: 1080
-    font.family: "Alibaba PuHuiTi 3.0"
-    font.pixelSize: 14
+    font.family: appFontFamily
+    font.pixelSize: 16
     title: qsTr("内镜手术智能感知系统")
     property string activeAnalysisPath: ""
     property string pendingAnalysisPath: ""
+    property bool masterViewVisible: false
+    property var masterFolders: []
+    property var selectedMasterFolder: null
 
     // 全局共享的视频素材库模型，被左侧列表与中间播放器共用
-    VideoLibrary { id: videoLibrary }
+    VideoLibrary { id: videoLibrary; objectName: "videoLibrary" }
+
+    function refreshMasterFolders() {
+        var paths = []
+        for (var i = 0; i < videoLibrary.videos.count; ++i)
+            paths.push(videoLibrary.videos.get(i).path)
+        var history = inferenceController.analysisHistory || []
+        for (var j = 0; j < history.length; ++j)
+            paths.push(history[j].videoPath)
+        masterFolders = fileHelper.masterShotFolders(paths)
+        if (selectedMasterFolder) {
+            var selectedDirectory = String(selectedMasterFolder.directory).replace(/\\/g, "/").toLowerCase()
+            for (var k = 0; k < masterFolders.length; ++k) {
+                if (String(masterFolders[k].directory).replace(/\\/g, "/").toLowerCase() === selectedDirectory) {
+                    selectedMasterFolder = masterFolders[k]
+                    return
+                }
+            }
+            selectedMasterFolder = null
+            masterViewVisible = false
+        }
+    }
+
+    function openMasterFolder(folder) {
+        if (folder.videoPath && videoLibrary.isVideoAnalyzing(folder.videoPath)) {
+            messageBox.warning(qsTr("该视频正在分析，请完成后查看大师镜头。"))
+            return
+        }
+        // 浏览和播放已保存的片段时，保留主播放器原有的选择和位置。
+        videoPlayer.pauseForMasterView()
+        selectedMasterFolder = folder
+        masterViewVisible = true
+    }
+
+    Component.onCompleted: Qt.callLater(refreshMasterFolders)
+
+    Connections {
+        target: videoLibrary.videos
+        function onCountChanged() { Qt.callLater(appWindow.refreshMasterFolders) }
+    }
+    Connections {
+        target: inferenceController
+        function onAnalysisHistoryChanged() { Qt.callLater(appWindow.refreshMasterFolders) }
+    }
 
     Connections {
         target: fileHelper
         function onVideoDurationReady(path, durationMs) {
             videoLibrary.updateDurationByPath(path.replace(/\\/g, "/"), durationMs)
         }
+        function onMasterShotSaved(path) { appWindow.refreshMasterFolders() }
+        function onMasterClipSaved(path) { appWindow.refreshMasterFolders() }
     }
 
     Timer {
@@ -131,15 +179,18 @@ ApplicationWindow {
 
     Connections {
         target: inferenceController
+        function onHistoryCleanupFailed(directory) {
+            messageBox.warning(qsTr("历史记录已移除，但部分分析文件未能清理：%1").arg(directory), 15000)
+        }
         function onTaskStatusChanged(videoPath, status) {
             videoLibrary.setAnalysisStatus(videoPath, status)
             if (videoPath === videoLibrary.currentViewPath)
                 appWindow.updateAnalysisOverlay()
         }
-        function onInferenceSucceeded(videoPath, frameUrls, timestampsMs, segmentationRows, actionRows, phaseRows, resultDirectory) {
+        function onInferenceSucceeded(videoPath, frameUrls, timestampsMs, segmentationRows, actionRows, phaseRows, resultDirectory, actionNames) {
             if (actionRows && actionRows.length > 0 && phaseRows && phaseRows.length > 0) {
                 videoLibrary.setAnalysis(videoPath, frameUrls, timestampsMs, segmentationRows,
-                                         actionRows, phaseRows, resultDirectory,
+                                         actionRows, phaseRows, resultDirectory, actionNames,
                                          videoLibrary.currentViewPath === videoPath)
                 messageBox.success(qsTr("%1 分析完成，共生成 %2 帧结果")
                                    .arg(videoPath.split(/[\\/]/).pop()).arg(frameUrls.length))
@@ -151,7 +202,7 @@ ApplicationWindow {
                 appWindow.activeAnalysisPath = ""
             appWindow.updateAnalysisOverlay()
         }
-        function onExistingAnalysisLoaded(videoPath, frameUrls, timestampsMs, segmentationRows, actionRows, phaseRows, resultDirectory) {
+        function onExistingAnalysisLoaded(videoPath, frameUrls, timestampsMs, segmentationRows, actionRows, phaseRows, resultDirectory, actionNames) {
             var loadedPath = videoPath.replace(/\\/g, "/").toLowerCase()
             if (!videoLibrary.pendingHistoryPath ||
                     videoLibrary.pendingHistoryPath.toLowerCase() !== loadedPath ||
@@ -159,7 +210,7 @@ ApplicationWindow {
                 return
             videoLibrary.pendingHistoryPath = ""
             videoLibrary.setAnalysis(videoPath, frameUrls, timestampsMs, segmentationRows,
-                                     actionRows, phaseRows, resultDirectory, true, false)
+                                     actionRows, phaseRows, resultDirectory, actionNames, true, false)
             videoLibrary.historyLoading = false
         }
         function onAnalysisLoadFailed(errorMessage) {
@@ -201,13 +252,13 @@ ApplicationWindow {
         }
     }
 
-    QQC2.Dialog {
+    AnchoredPopup {
         id: frameRateDialog
+        objectName: "frameRateDialog"
+        centered: true
         title: qsTr("设置视频分割帧率")
         modal: true
-        x: Math.round((appWindow.width - width) / 2)
-        y: Math.round((appWindow.height - height) / 2)
-        width: 430
+        preferredWidth: 430
         header: DialogHeader { titleText: frameRateDialog.title }
         footer: DialogFooter {
             onAccepted: frameRateDialog.accept()
@@ -220,7 +271,8 @@ ApplicationWindow {
             border.width: 1
         }
         onAccepted: appWindow.startAnalysisWithFrameRate()
-        contentItem: Column {
+        body: Column {
+            width: frameRateDialog.availableWidth
             spacing: 12
             Label {
                 width: parent.width
@@ -276,23 +328,24 @@ ApplicationWindow {
         }
     }
 
-    QQC2.Dialog {
+    AnchoredPopup {
         id: modelSettingsDialog
         title: qsTr("推理环境设置")
         modal: true
-        x: Math.round((appWindow.width - width) / 2)
-        y: Math.round((appWindow.height - height) / 2)
-        width: 640
+        anchorItem: settingsButton
+        preferredWidth: 640
+        horizontalAlignment: Qt.AlignRight
         header: DialogHeader { titleText: modelSettingsDialog.title }
         footer: DialogFooter {
             onAccepted: modelSettingsDialog.accept()
             onRejected: modelSettingsDialog.reject()
         }
         background: Rectangle { color: "#2A2A2B"; radius: 6; border.color: "#414143" }
-        contentItem: Item {
-            implicitWidth: 604
-            implicitHeight: 230
+        body: Item {
+            width: modelSettingsDialog.availableWidth
+            implicitHeight: Math.max(230, settingsColumn.implicitHeight + 36)
             Column {
+                id: settingsColumn
                 anchors.fill: parent
                 anchors.margins: 18
                 spacing: 12
@@ -315,7 +368,13 @@ ApplicationWindow {
                         background: Rectangle { color: "#202021"; radius: 6; border.color: "#4A4A4C" }
                         onTextEdited: inferenceController.pythonExecutable = text
                     }
-                    Button { id: browsePythonButton; text: qsTr("浏览…"); onClicked: pythonDialog.open() }
+                    CustomButton {
+                        id: browsePythonButton
+                        buttonHeight: pythonField.height
+                        fontSize: 15
+                        text: qsTr("浏览…")
+                        onClicked: pythonDialog.open()
+                    }
                 }
                 Row {
                     width: parent.width
@@ -330,8 +389,10 @@ ApplicationWindow {
                         background: Rectangle { color: "#202021"; radius: 6; border.color: "#4A4A4C" }
                         onTextEdited: inferenceController.ffmpegExecutable = text
                     }
-                    Button {
+                    CustomButton {
                         id: browseFfmpegButton
+                        buttonHeight: ffmpegField.height
+                        fontSize: 15
                         text: qsTr("浏览…")
                         onClicked: {
                             ffmpegDialog.targetExecutable = "ffmpeg"
@@ -352,8 +413,10 @@ ApplicationWindow {
                         background: Rectangle { color: "#202021"; radius: 6; border.color: "#4A4A4C" }
                         onTextEdited: inferenceController.ffprobeExecutable = text
                     }
-                    Button {
+                    CustomButton {
                         id: browseFfprobeButton
+                        buttonHeight: ffprobeField.height
+                        fontSize: 15
                         text: qsTr("浏览…")
                         onClicked: {
                             ffmpegDialog.targetExecutable = "ffprobe"
@@ -410,7 +473,9 @@ ApplicationWindow {
                         asynchronous: true
                     }
                 }
-                Button {
+                CustomButton {
+                    buttonHeight: 32
+                    fontSize: 15
                     text: qsTr("打开输出文件夹")
                     onClicked: fileHelper.openDir(resultPreviewDialog.resultDirectory)
                 }
@@ -445,20 +510,21 @@ ApplicationWindow {
             Label {
                 id: titleLabel
                 text: qsTr("内镜手术智能感知系统")
-                font.pixelSize: 20
+                font.pixelSize: 22
                 font.weight: Font.Bold
                 color: "#FFFFFF"
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
         CustomButton {
+            id: settingsButton
             anchors.right: parent.right
             anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
             width: 112
             height: 34
             text: qsTr("运行设置")
-            fontSize: 13
+            fontSize: 15
             backgroundColor: "#252525"
             borderColor: "#666666"
             borderWidth: 1
@@ -480,16 +546,123 @@ ApplicationWindow {
                 height: parent.height * 2 / 3
                 library: videoLibrary
                 onAnalyzeRequested: appWindow.analyzeCurrentVideo()
+                onVideoOpened: appWindow.masterViewVisible = false
             }
             Rectangle{
                 width: parent.width
                 height: 1
                 color: "#0A0A0A"
             }
-            HistoryList {
+            Item {
                 height: parent.height * 1 / 3 - 1
                 width: parent.width
-                library: videoLibrary
+                property int activeTab: 0
+                Row {
+                    id: libraryTabs
+                    width: parent.width
+                    height: 50
+                    Repeater {
+                        objectName: "libraryTabsRepeater"
+                        model: [qsTr("历史记录"), qsTr("大师镜头")]
+                        delegate: Item {
+                            objectName: index === 0 ? "historyTab" : "masterTab"
+                            width: libraryTabs.width / 2
+                            height: libraryTabs.height
+                            Text {
+                                anchors.centerIn: parent
+                                text: modelData
+                                color: index === libraryTabs.parent.activeTab ? "#5792FF" : "#AAAAAA"
+                                font.pixelSize: 17
+                                font.bold: index === libraryTabs.parent.activeTab
+                            }
+                            Rectangle {
+                                anchors.bottom: parent.bottom
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: 76; height: 2; color: "#3C7EFF"
+                                visible: index === libraryTabs.parent.activeTab
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    libraryTabs.parent.activeTab = index
+                                    if (index === 1) appWindow.refreshMasterFolders()
+                                }
+                            }
+                        }
+                    }
+                }
+                HistoryList {
+                    anchors.top: libraryTabs.bottom
+                    height: parent.height - libraryTabs.height
+                    width: parent.width
+                    visible: parent.activeTab === 0
+                    showTitle: false
+                    library: videoLibrary
+                    onDeletionFailed: messageBox.error(message, 15000)
+                    onHistoryOpened: appWindow.masterViewVisible = false
+                }
+                ScrollView {
+                    id: masterFolderScroll
+                    anchors.top: libraryTabs.bottom
+                    anchors.bottom: parent.bottom
+                    width: parent.width
+                    visible: parent.activeTab === 1
+                    clip: true
+                    leftPadding: 16; rightPadding: 16; bottomPadding: 12
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ScrollBar.vertical.policy: ScrollBar.AsNeeded
+                    Column {
+                        width: masterFolderScroll.availableWidth
+                        spacing: 7
+                        Repeater {
+                            objectName: "masterFoldersRepeater"
+                            model: appWindow.masterFolders
+                            delegate: Rectangle {
+                                id: masterFolderItem
+                                objectName: "masterFolderItem"
+                                property var entry: modelData
+                                width: parent.width; height: 68; radius: 7
+                                color: folderMouse.containsMouse ? "#303030" : "#1A1A1A"
+                                border.width: appWindow.selectedMasterFolder && appWindow.masterViewVisible &&
+                                              appWindow.selectedMasterFolder.directory === entry.directory ? 1 : 0
+                                border.color: "#3C7EFF"
+                                Column {
+                                    anchors.left: parent.left; anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: 12; anchors.rightMargin: 25
+                                    spacing: 5
+                                    Text {
+                                        width: parent.width; text: masterFolderItem.entry.name
+                                        color: "#FFFFFF"; font.pixelSize: 15; font.bold: true
+                                        elide: Text.ElideMiddle
+                                    }
+                                    Text {
+                                        text: qsTr("医生保存 %1").arg(masterFolderItem.entry.count)
+                                        color: "#999999"; font.pixelSize: 13
+                                    }
+                                }
+                                Text {
+                                    anchors.right: parent.right; anchors.rightMargin: 10
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "›"; color: "#888888"; font.pixelSize: 22
+                                }
+                                MouseArea {
+                                    id: folderMouse; anchors.fill: parent; hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: appWindow.openMasterFolder(masterFolderItem.entry)
+                                }
+                            }
+                        }
+                        Label {
+                            width: parent.width
+                            visible: appWindow.masterFolders.length === 0
+                            text: qsTr("暂无大师镜头")
+                            horizontalAlignment: Text.AlignHCenter
+                            topPadding: 14; color: "#80FFFFFF"; font.pixelSize: 16
+                        }
+                    }
+                }
             }
         }
     }
@@ -502,7 +675,8 @@ ApplicationWindow {
         width: 320
         OperationInfo {
             anchors.fill: parent
-            library: videoLibrary
+            library: appWindow.masterViewVisible ? null : videoLibrary
+            onEditFrameRequested: function(kind, anchor) { videoPlayer.editCurrentFrame(kind, anchor) }
         }
     }
     Rectangle{
@@ -513,8 +687,33 @@ ApplicationWindow {
         anchors.top: topBar.bottom
         anchors.bottom: parent.bottom
         VideoPlayer {
+            id: videoPlayer
             anchors.fill: parent
+            visible: !appWindow.masterViewVisible
             library: videoLibrary
+        }
+        MasterShotView {
+            objectName: "masterShotView"
+            anchors.fill: parent
+            visible: appWindow.masterViewVisible
+            folder: appWindow.selectedMasterFolder
+            onBackRequested: appWindow.masterViewVisible = false
+            onItemsChangedOnDisk: appWindow.refreshMasterFolders()
+            onOperationFailed: messageBox.error(message, 8000)
+            onLocateRequested: function(item) {
+                if (!appWindow.selectedMasterFolder || !appWindow.selectedMasterFolder.videoPath ||
+                        !fileHelper.fileExists(appWindow.selectedMasterFolder.videoPath)) {
+                    messageBox.warning(qsTr("找不到原视频，无法定位。仍可在大师镜头中查看已保存的文件。"))
+                    return
+                }
+                if (item.startMs < 0) {
+                    messageBox.warning(qsTr("该文件没有可用的原视频时间信息。"))
+                    return
+                }
+                videoLibrary.openMasterSource(appWindow.selectedMasterFolder.videoPath)
+                appWindow.masterViewVisible = false
+                videoPlayer.seekToMasterShot(item.startMs)
+            }
         }
         LoadingDialog { id: loadingDialog }
         Connections {
