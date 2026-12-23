@@ -57,6 +57,7 @@ Type: dirifempty; Name: "{app}\runtime"
 [Code]
 const
   VideoLibraryKey = 'Software\VideoAnnotation\VideoAnnotation\videoLibrary';
+  MasterShotsKey = 'Software\VideoAnnotation\VideoAnnotation\masterShots';
 
 var
   RuntimeReady: Boolean;
@@ -92,9 +93,9 @@ begin
     Details.AutoSize := False;
     Details.WordWrap := True;
     Details.SetBounds(ScaleX(36), ScaleY(41), ScaleX(394), ScaleY(74));
-    Details.Caption := '勾选后会清除视频导入记录、播放缓存和缩略图，' + #13#10 +
-      '并删除分析结果、手绘标注和时间轴编辑记录。' + #13#10#13#10 +
-      '原始视频、截图和导出文件会保留。';
+    Details.Caption := '勾选后会清除视频导入记录、播放缓存、缩略图、分析结果、' + #13#10 +
+      '手绘标注、时间轴编辑记录和“大师镜头”记录。' + #13#10#13#10 +
+      '原始视频、截图和导出片段会保留在原位置。';
 
     ContinueButton := TNewButton.Create(Options);
     ContinueButton.Parent := Options;
@@ -156,6 +157,23 @@ begin
     Failed := Failed + #13#10 + AddBackslash(Root) + RelativePath;
 end;
 
+procedure ResetMasterShots(var Failed: String);
+var
+  Generation: Cardinal;
+begin
+  { FileHelper also discovers shots by scanning exported files. Switch to a
+    fresh library without deleting or moving anything in the Pictures folder. }
+  Generation := 0;
+  if RegValueExists(HKCU, VideoLibraryKey, 'masterShotGeneration') and
+     not RegQueryDWordValue(HKCU, VideoLibraryKey, 'masterShotGeneration', Generation) then
+    Failed := Failed + #13#10 + '大师镜头列表'
+  else if not RegWriteDWordValue(HKCU, VideoLibraryKey, 'masterShotGeneration', Generation + 1) then
+    Failed := Failed + #13#10 + '大师镜头列表';
+  if RegKeyExists(HKCU, MasterShotsKey) then
+    if not RegDeleteKeyIncludingSubkeys(HKCU, MasterShotsKey) then
+      Failed := Failed + #13#10 + '大师镜头时间信息';
+end;
+
 procedure CleanUserData;
 var
   Failed: String;
@@ -168,6 +186,7 @@ begin
   CleanFolder(ExpandConstant('{localappdata}'), 'VideoAnnotation\VideoAnnotation\playback-cache', Failed);
   CleanFolder(GetTempDir, 'VideoAnnotation\previews', Failed);
   CleanFolder(GetTempDir, 'VideoAnnotation\timeline', Failed);
+  ResetMasterShots(Failed);
   { Drop the list without ever treating its contents as deletion targets. }
   if RegValueExists(HKCU, VideoLibraryKey, 'importedPaths') then
     if not RegDeleteValue(HKCU, VideoLibraryKey, 'importedPaths') then

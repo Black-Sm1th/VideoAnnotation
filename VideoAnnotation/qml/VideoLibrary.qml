@@ -66,9 +66,8 @@ QtObject {
     property bool analyzing: false
     property bool selectionMode: false
     property var selectedVideoPaths: []
-    property var analysisStatusByPath: ({})
-
-    signal analysisStatusChanged(string path, string status)
+    property var analysisProgressByPath: ({})
+    readonly property var currentProgress: analysisProgressByPath[currentViewPath] || null
 
     Component.onCompleted: restoreImportedVideos()
     onVideosChanged: persistImportedVideos()
@@ -359,11 +358,13 @@ QtObject {
     function setVideoAnalysisState(path, isAnalyzing, hasAnalysis) {
         if (!path) return
         if (isAnalyzing) removeVideoSelection(path)
-        var statuses = analysisStatusByPath
-        if (isAnalyzing) statuses[path] = qsTr("正在准备分析…")
-        else delete statuses[path]
-        analysisStatusByPath = statuses
-        analysisStatusChanged(path, isAnalyzing ? statuses[path] : "")
+        if (isAnalyzing) {
+            setAnalysisProgress(path, qsTr("正在准备分析"), -1, "")
+        } else if (analysisProgressByPath[path]) {
+            var progress = Object.assign({}, analysisProgressByPath)
+            delete progress[path]
+            analysisProgressByPath = progress
+        }
         for (var i = 0; i < videos.count; ++i) {
             if (videos.get(i).path === path) {
                 videos.setProperty(i, "analyzing", !!isAnalyzing)
@@ -374,22 +375,11 @@ QtObject {
         }
     }
 
-    function setAnalysisStatus(path, status) {
+    function setAnalysisProgress(path, status, percent, detail) {
         if (!path) return
-        removeVideoSelection(path)
-        var wasAnalyzing = isVideoAnalyzing(path)
-        var statuses = analysisStatusByPath
-        statuses[path] = status || qsTr("正在分析…")
-        analysisStatusByPath = statuses
-        analysisStatusChanged(path, statuses[path])
-        if (!wasAnalyzing) {
-            for (var i = 0; i < videos.count; ++i) {
-                if (videos.get(i).path === path) {
-                    videos.setProperty(i, "analyzing", true)
-                    break
-                }
-            }
-        }
+        var progress = Object.assign({}, analysisProgressByPath)
+        progress[path] = { status: status, percent: percent, detail: detail }
+        analysisProgressByPath = progress
     }
 
     function isVideoAnalyzing(path) {
@@ -398,10 +388,6 @@ QtObject {
             if (videos.get(i).path === path) return !!videos.get(i).analyzing
         }
         return false
-    }
-
-    function videoAnalysisStatus(path) {
-        return path && analysisStatusByPath[path] ? analysisStatusByPath[path] : qsTr("正在分析…")
     }
 
     function clearLoadedAnalysis(path) {
@@ -687,6 +673,7 @@ QtObject {
         if (typeof fileHelper !== "undefined" && fileHelper)
             fileHelper.setImportedVideoPaths([])
         videos.clear()
+        analysisProgressByPath = ({})
         currentIndex = -1
         importedCount = 0
         framesByPath = ({})

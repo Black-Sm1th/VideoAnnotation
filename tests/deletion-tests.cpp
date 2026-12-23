@@ -202,6 +202,49 @@ private slots:
         QCOMPARE(folders.first().toMap().value(QStringLiteral("count")).toInt(), 1);
     }
 
+    void uninstallResetKeepsExportsOutOfReinstalledMasterShotLibrary()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        MasterShotTestFileHelper helper;
+        helper.snapshotDirectory = directory.path();
+        const QString source = directory.filePath(QStringLiteral("原片.mp4"));
+        QVERIFY(writeFile(source, "original"));
+        const QString legacyAlbum = helper.masterShotDirectory(source);
+        QVERIFY(QDir().mkpath(legacyAlbum));
+        const QString image = QDir(legacyAlbum).filePath(QStringLiteral("旧截图.png"));
+        const QString clip = QDir(legacyAlbum).filePath(QStringLiteral("旧片段.mp4"));
+        QVERIFY(writeFile(image, "image"));
+        QVERIFY(writeFile(clip, "clip"));
+        QCOMPARE(helper.masterShotFolders({}).size(), 1);
+        QCOMPARE(helper.masterShotItems(legacyAlbum).size(), 2);
+
+        QSettings settings;
+        const QString key = QStringLiteral("videoLibrary/masterShotGeneration");
+        settings.setValue(key, 1);
+        MasterShotTestFileHelper reinstalled;
+        reinstalled.snapshotDirectory = directory.path();
+        QVERIFY(reinstalled.masterShotFolders({}).isEmpty());
+        QVERIFY(reinstalled.masterShotItems(legacyAlbum).isEmpty());
+        QCOMPARE(reinstalled.masterShotFolders({source}).first().toMap().value("count").toInt(), 0);
+        QVERIFY(!reinstalled.deleteMasterShot(image).isEmpty());
+        QVERIFY(!reinstalled.renameMasterShot(clip, QStringLiteral("changed")).isEmpty());
+
+        const QString newAlbum = reinstalled.masterShotDirectory(source);
+        QVERIFY(newAlbum != legacyAlbum);
+        QVERIFY(QDir().mkpath(newAlbum));
+        const QString newImage = QDir(newAlbum).filePath(QStringLiteral("新截图.png"));
+        QVERIFY(writeFile(newImage, "new image"));
+        QCOMPARE(reinstalled.masterShotFolders({}).size(), 1);
+        QCOMPARE(reinstalled.masterShotItems(newAlbum).size(), 1);
+        settings.setValue(key, 2);
+        QVERIFY(reinstalled.masterShotFolders({}).isEmpty());
+        QVERIFY(reinstalled.masterShotItems(newAlbum).isEmpty());
+        for (const QString &file : {source, image, clip, newImage})
+            QVERIFY(QFileInfo::exists(file));
+        settings.remove(key);
+    }
+
     void masterShotTabOpensSavedFiles()
     {
         QVERIFY(QDir().mkpath(appData));

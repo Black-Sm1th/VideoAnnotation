@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QStringList>
 #include <QThread>
+#include <QTimer>
 #include <QVariantList>
 
 class QTemporaryDir;
@@ -60,7 +61,8 @@ signals:
     void analysisHistoryChanged();
     void historyCleanupFailed(const QString &directory);
     void activeJobCountChanged();
-    void taskStatusChanged(const QString &videoPath, const QString &status);
+    void taskStatusChanged(const QString &videoPath, const QString &status,
+                           int percent, const QString &detail);
     void analysisLoadFailed(const QString &message);
     void inferenceSucceeded(const QString &videoPath,
                             const QStringList &frameUrls,
@@ -96,22 +98,29 @@ private slots:
     void handleProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
 
 private:
-    enum Stage { Idle, ExtractingFrames, RunningInference };
+    class ResultWriter;
+    enum Stage { Idle, ExtractingFrames, RunningInference, SavingResults };
 
     bool validateModelRoot(QString *errorMessage) const;
     QString resolveExecutable(const QString &configured, const QString &fallbackName) const;
     void launchInference();
-    void finishSuccess();
-    void finishFramePreview();
+    void saveResults();
+    void updateProgress();
+    void reportProgress(const QString &status, int percent, const QString &detail = QString());
     void finishFailure(const QString &message);
     void setRunning(bool value);
     void setStatusText(const QString &text);
     void appendLog(const QByteArray &bytes);
-    QString logTail() const;
     bool startSingleJob(const QString &videoPath);
     void removeJob(InferenceController *job);
 
     QProcess m_process;
+    QTimer m_progressTimer;
+    ResultWriter *m_writer = nullptr;
+    double m_videoDuration = 0;
+    int m_predictedFrames = 0;
+    int m_percent = -1;
+    QString m_progressDetail;
     Stage m_stage = Idle;
     bool m_running = false;
     bool m_cancelRequested = false;

@@ -156,25 +156,8 @@ ApplicationWindow {
             return
         }
         videoLibrary.setVideoAnalysisState(videoPath, true, null)
-        if (inferenceController.start(videoPath)) {
-            updateAnalysisOverlay()
-        } else {
+        if (!inferenceController.start(videoPath))
             videoLibrary.setVideoAnalysisState(videoPath, false, null)
-            updateAnalysisOverlay()
-        }
-    }
-
-    function updateAnalysisOverlay() {
-        var path = videoLibrary.currentViewPath
-        if (path && videoLibrary.isVideoAnalyzing(path)) {
-            var status = videoLibrary.videoAnalysisStatus(path)
-            if (loadingDialog.visible)
-                loadingDialog.updateMessage(status)
-            else
-                loadingDialog.show(status)
-        } else if (loadingDialog.visible) {
-            loadingDialog.hide()
-        }
     }
 
     Connections {
@@ -182,10 +165,8 @@ ApplicationWindow {
         function onHistoryCleanupFailed(directory) {
             messageBox.warning(qsTr("历史记录已移除，但部分分析文件未能清理：%1").arg(directory), 15000)
         }
-        function onTaskStatusChanged(videoPath, status) {
-            videoLibrary.setAnalysisStatus(videoPath, status)
-            if (videoPath === videoLibrary.currentViewPath)
-                appWindow.updateAnalysisOverlay()
+        function onTaskStatusChanged(videoPath, status, percent, detail) {
+            videoLibrary.setAnalysisProgress(videoPath, status, percent, detail)
         }
         function onInferenceSucceeded(videoPath, frameUrls, timestampsMs, segmentationRows, actionRows, phaseRows, resultDirectory, actionNames) {
             if (actionRows && actionRows.length > 0 && phaseRows && phaseRows.length > 0) {
@@ -200,7 +181,6 @@ ApplicationWindow {
             }
             if (appWindow.activeAnalysisPath === videoPath)
                 appWindow.activeAnalysisPath = ""
-            appWindow.updateAnalysisOverlay()
         }
         function onExistingAnalysisLoaded(videoPath, frameUrls, timestampsMs, segmentationRows, actionRows, phaseRows, resultDirectory, actionNames) {
             var loadedPath = videoPath.replace(/\\/g, "/").toLowerCase()
@@ -222,23 +202,19 @@ ApplicationWindow {
             messageBox.warning(errorMessage, 8000)
         }
         function onInferenceFailed(errorMessage) {
-            appWindow.updateAnalysisOverlay()
             messageBox.error(errorMessage, 15000)
         }
         function onInferenceTaskFailed(videoPath, errorMessage) {
             videoLibrary.setVideoAnalysisState(videoPath, false, null)
-            appWindow.updateAnalysisOverlay()
             messageBox.error(videoPath ? videoPath.split(/[\\/]/).pop() + ":\n" + errorMessage
                                        : errorMessage, 15000)
         }
         function onInferenceTaskPreviewReady(videoPath, resultDirectory, previewUrl, frameCount, summary) {
             videoLibrary.setVideoAnalysisState(videoPath, false, null)
-            appWindow.updateAnalysisOverlay()
             messageBox.warning(videoPath.split(/[\\/]/).pop() + ": " + summary +
                                qsTr("（共 %1 帧）").arg(frameCount), 10000)
         }
         function onResultFolderReady(resultDirectory, previewUrl, frameCount, summary) {
-            loadingDialog.hide()
             resultPreviewDialog.resultDirectory = resultDirectory
             resultPreviewDialog.previewUrl = previewUrl
             resultPreviewDialog.frameCount = frameCount
@@ -715,14 +691,9 @@ ApplicationWindow {
                 videoPlayer.seekToMasterShot(item.startMs)
             }
         }
-        LoadingDialog { id: loadingDialog }
-        Connections {
-            target: videoLibrary
-            function onCurrentViewPathChanged() { appWindow.updateAnalysisOverlay() }
-            function onAnalysisStatusChanged(path, status) {
-                if (path === videoLibrary.currentViewPath)
-                    appWindow.updateAnalysisOverlay()
-            }
+        LoadingDialog {
+            objectName: "analysisOverlay"
+            progress: videoLibrary.currentProgress
         }
     }
     // VideoPlayerPage {

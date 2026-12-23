@@ -181,8 +181,11 @@ Column {
                                 Text {
                                     id: statusText
                                     objectName: "videoStatusText"
+                                    readonly property var progress: model.analyzing && root.library
+                                        ? root.library.analysisProgressByPath[model.path] : null
                                     anchors.centerIn: parent
                                     text: !fileHelper.fileExists(model.path) ? qsTr("文件不存在")
+                                         : progress && progress.percent >= 0 ? qsTr("分析中 %1%").arg(progress.percent)
                                          : (model.analyzing ? qsTr("分析中") : qsTr("已完成"))
                                     color: !fileHelper.fileExists(model.path) ? "#F87171"
                                            : (model.analyzing ? "#FDC700" : "#05DF72")

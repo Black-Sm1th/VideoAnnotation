@@ -924,6 +924,17 @@ QString FileHelper::suggestSnapshotPath(const QString &videoSource,
     return QDir::toNativeSeparators(defaultSnapshotDir() + QStringLiteral("/") + fileName);
 }
 
+namespace {
+QString masterShotRoot(const FileHelper &helper)
+{
+    const QString root = QDir(helper.defaultSnapshotDir()).filePath(QStringLiteral("大师镜头"));
+    // The uninstaller advances the library only on explicit data removal.
+    // Existing exports stay in place, outside the new library's directory scan.
+    const uint generation = QSettings().value(QStringLiteral("videoLibrary/masterShotGeneration"), 0).toUInt();
+    return generation == 0 ? root : QDir(root).filePath(QStringLiteral("镜头库-%1").arg(generation));
+}
+}
+
 QString FileHelper::masterShotDirectory(const QString &videoPath) const
 {
     if (videoPath.isEmpty())
@@ -932,15 +943,10 @@ QString FileHelper::masterShotDirectory(const QString &videoPath) const
                                                    QCryptographicHash::Sha256).toHex().left(12);
     const QString album = QFileInfo(videoPath).completeBaseName().left(80)
         + QLatin1Char('-') + QString::fromLatin1(key);
-    return QDir(defaultSnapshotDir()).filePath(QStringLiteral("大师镜头/") + album);
+    return QDir(masterShotRoot(*this)).filePath(album);
 }
 
 namespace {
-QString masterShotRoot(const FileHelper &helper)
-{
-    return QDir(helper.defaultSnapshotDir()).filePath(QStringLiteral("大师镜头"));
-}
-
 bool isMasterShotFolder(const FileHelper &helper, const QString &path)
 {
     const QFileInfo folder(path);
