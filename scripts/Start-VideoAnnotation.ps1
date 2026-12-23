@@ -1,6 +1,14 @@
 ﻿param([switch]$PrepareOnly)
 
 $ErrorActionPreference = "Stop"
+if ($PrepareOnly) {
+    # Setup may inherit PowerShell 7 module paths while running Windows PowerShell 5.1.
+    $env:PSModulePath = Join-Path $PSHOME "Modules"
+    Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1"
+    if ([Console]::IsOutputRedirected) {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    }
+}
 $gzipArchive = Join-Path $PSScriptRoot "runtime\inference-env.tar.gz"
 $tarArchive = Join-Path $PSScriptRoot "runtime\inference-env.tar"
 $archive = if (Test-Path -LiteralPath $gzipArchive -PathType Leaf) { $gzipArchive } else { $tarArchive }
@@ -10,8 +18,17 @@ if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
 $packageRoot = $PSScriptRoot
 $runtimeRoot = Join-Path $packageRoot "runtime"
 $environment = Join-Path $runtimeRoot "inference-env"
+foreach ($directory in @($runtimeRoot, $environment)) {
+    if ((Test-Path -LiteralPath $directory) -and
+        ((Get-Item -LiteralPath $directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Cannot prepare the inference runtime in a linked folder: $directory"
+    }
+}
 $packageBin = Join-Path $packageRoot "bin"
 $packageTools = @("ffmpeg.exe", "ffprobe.exe")
+$env:PYTHONHOME = $null
+$env:PYTHONPATH = $null
+$env:PYTHONNOUSERSITE = "1"
 $marker = Join-Path $environment ".conda-unpacked-path"
 $runtimeHashMarker = Join-Path $environment ".distribution-runtime-sha256"
 $expectedRuntimeHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -24,6 +41,7 @@ function Test-InferenceRuntime {
         [string]$FailureMessage
     )
 
+    Write-Host "Checking the inference runtime."
     $oldPath = $env:PATH
     $previousErrorAction = $ErrorActionPreference
     try {
@@ -54,7 +72,8 @@ Windows 应用程序控制策略阻止了 PyTorch 组件加载（错误 4551）�
 
 if (Test-Path -LiteralPath $marker -PathType Leaf) {
     $preparedAt = (Get-Content -LiteralPath $marker -Raw).Trim()
-    if (-not [string]::Equals($preparedAt, $environment, [StringComparison]::OrdinalIgnoreCase)) {
+    if (-not [string]::Equals($preparedAt, $environment, [StringComparison]::OrdinalIgnoreCase) -or
+        -not (Test-Path -LiteralPath (Join-Path $environment "python.exe") -PathType Leaf)) {
         Write-Host "This package moved to a new folder. Rebuilding the relocated Python environment."
         Remove-Item -LiteralPath $environment -Recurse -Force
     } else {
@@ -84,9 +103,9 @@ if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -or
     New-Item -ItemType Directory -Path $environment -Force | Out-Null
     Write-Host "Extracting the inference runtime. This can take several minutes."
     if ([IO.Path]::GetExtension($archive) -ieq ".gz") {
-        & tar.exe -xzf $archive -C $environment
+        & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $environment
     } else {
-        & tar.exe -xf $archive -C $environment
+        & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $environment
     }
     if ($LASTEXITCODE -ne 0) { throw "Runtime extraction failed with exit code $LASTEXITCODE." }
 
@@ -116,7 +135,13 @@ if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -or
     Test-InferenceRuntime -PythonPath $python -LibraryBin $libraryBin -FailureMessage "Inference runtime smoke test failed."
 }
 
-if (-not $PrepareOnly) {
+if ($PrepareOnly) {
+    foreach ($toolName in $packageTools) {
+        $version = & (Join-Path $packageBin $toolName) -version
+        if ($LASTEXITCODE -ne 0) { throw "Failed to run $toolName (exit code $LASTEXITCODE)." }
+        $version | Select-Object -First 1
+    }
+} else {
     $oldPath = $env:PATH
     $runtimeBin = Join-Path (Join-Path $environment "Library") "bin"
     $env:PATH = "$packageBin;$runtimeBin;$oldPath"
