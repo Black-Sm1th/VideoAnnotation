@@ -343,6 +343,30 @@ void FileHelper::finishPlaybackProbe(QProcess *process)
     process->deleteLater();
 }
 
+namespace {
+QFileInfo playbackCacheFile(const QFileInfo &videoInfo)
+{
+    const QByteArray hash = QCryptographicHash::hash(
+        (QStringLiteral("v3|") + QDir::cleanPath(videoInfo.absoluteFilePath()).toCaseFolded() + QLatin1Char('|')
+         + QString::number(videoInfo.size()) + QLatin1Char('|')
+         + QString::number(videoInfo.lastModified().toMSecsSinceEpoch())).toUtf8(),
+        QCryptographicHash::Sha256).toHex().left(24);
+    const QString playbackDirectory = QDir(
+        QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
+        .filePath(QStringLiteral("playback-cache"));
+    return QFileInfo(QDir(playbackDirectory), QString::fromLatin1(hash) + QStringLiteral(".mp4"));
+}
+}
+
+QString FileHelper::cachedPlaybackUrl(const QUrl &source) const
+{
+    const QFileInfo videoInfo(source.toLocalFile());
+    if (!videoInfo.isFile())
+        return {};
+    const QFileInfo cache = playbackCacheFile(videoInfo);
+    return cache.isFile() && cache.size() > 0 ? QUrl::fromLocalFile(cache.filePath()).toString() : QString();
+}
+
 void FileHelper::startPlaybackTranscode(const QString &path)
 {
     const QFileInfo videoInfo(path);
@@ -352,26 +376,18 @@ void FileHelper::startPlaybackTranscode(const QString &path)
         return;
     }
 
-    const QByteArray hash = QCryptographicHash::hash(
-        (QStringLiteral("v3|") + QDir::cleanPath(videoInfo.absoluteFilePath()).toCaseFolded() + QLatin1Char('|')
-         + QString::number(videoInfo.size()) + QLatin1Char('|')
-         + QString::number(videoInfo.lastModified().toMSecsSinceEpoch())).toUtf8(),
-        QCryptographicHash::Sha256).toHex().left(24);
-    const QString playbackDirectory = QDir(
-        QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
-        .filePath(QStringLiteral("playback-cache"));
-    if (!QDir().mkpath(playbackDirectory)) {
+    const QFileInfo cache = playbackCacheFile(videoInfo);
+    if (!QDir().mkpath(cache.absolutePath())) {
         emit videoPlaybackFailed(path, QStringLiteral("无法创建视频播放缓存目录。"));
         return;
     }
 
-    const QString outputPath = QDir(playbackDirectory).filePath(
-        QString::fromLatin1(hash) + QStringLiteral(".mp4"));
-    if (QFileInfo(outputPath).isFile() && QFileInfo(outputPath).size() > 0) {
+    const QString outputPath = cache.filePath();
+    if (cache.isFile() && cache.size() > 0) {
         emit videoPlaybackReady(videoInfo.absoluteFilePath(), QUrl::fromLocalFile(outputPath).toString());
         return;
     }
-    if (QFileInfo(outputPath).isFile() && !QFile::remove(outputPath)) {
+    if (cache.isFile() && !QFile::remove(outputPath)) {
         emit videoPlaybackFailed(path, QStringLiteral("无法更新视频播放缓存文件。"));
         return;
     }

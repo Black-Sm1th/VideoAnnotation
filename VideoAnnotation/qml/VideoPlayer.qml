@@ -73,7 +73,7 @@ Column {
     property real pendingPlaybackPosition: 0
     property real pendingMasterSeek: -1
     property string playbackFallbackRequestedPath: ""
-    property var playbackSourcesByPath: ({})
+    property string playbackSource: ""
     property string currentFirstFramePreviewUrl: ""
     property var previewUrlByPath: ({})
     property var timelineThumbnails: []
@@ -119,9 +119,24 @@ Column {
         return String(path || "").replace(/\\/g, "/").toLowerCase()
     }
 
+    function loadPlaybackSource(nextSource) {
+        if (!nextSource || player.status !== MediaPlayer.Loading) {
+            playbackSource = nextSource
+            return
+        }
+        // WMF 可能在切换后才发出旧视频的 Loaded 通知，先卸载并等本轮事件处理完。
+        var originalSource = library.currentSource
+        playbackSource = ""
+        Qt.callLater(function() {
+            if (root.library && root.library.currentSource === originalSource && !root.playbackSource)
+                root.playbackSource = nextSource
+        })
+    }
+
     function prepareCurrentVideo() {
         if (Qt.platform.os === "windows" && root.library &&
-                root.library.currentSource && root.library.currentViewPath)
+                root.playbackSource && root.playbackSource === root.library.currentSource &&
+                root.library.currentViewPath)
             fileHelper.prepareVideoForPlayback(root.library.currentViewPath, false)
     }
 
@@ -140,12 +155,10 @@ Column {
     }
 
     function applyMasterSeek() {
-        if (pendingMasterSeek < 0 || playbackPreparing || !library || !player.seekable ||
+        if (pendingMasterSeek < 0 || playbackPreparing || !library || !playbackSource || !player.seekable ||
                 (player.status !== MediaPlayer.Loaded && player.status !== MediaPlayer.Buffered))
             return
-        var path = normalizedVideoPath(library.currentViewPath)
-        var expectedSource = playbackSourcesByPath[path] || library.currentSource
-        if (String(player.source) !== String(expectedSource)) return
+        if (String(player.source) !== playbackSource) return
         player.seek(Math.round(pendingMasterSeek))
         pendingMasterSeek = -1
     }
@@ -160,11 +173,9 @@ Column {
     }
 
     function playWhenReady() {
-        if (!root.pendingSourceAutoPlay || root.playbackPreparing || !root.library)
+        if (!root.pendingSourceAutoPlay || root.playbackPreparing || !root.library || !root.playbackSource)
             return
-        var path = root.normalizedVideoPath(root.library.currentViewPath)
-        var expectedSource = root.playbackSourcesByPath[path] || root.library.currentSource
-        if (String(player.source) !== String(expectedSource) ||
+        if (String(player.source) !== root.playbackSource ||
                 (player.status !== MediaPlayer.Loaded && player.status !== MediaPlayer.Buffered))
             return
         root.pendingSourceAutoPlay = false
@@ -173,13 +184,12 @@ Column {
     }
 
     function requestPlaybackFallback(failedPlaybackSource) {
-        if (!root.library || !root.library.currentViewPath)
+        if (!root.library || !root.library.currentViewPath || !root.playbackSource)
             return
         var originalPathKey = root.normalizedVideoPath(root.library.currentViewPath)
         if (!originalPathKey || root.playbackFallbackRequestedPath === originalPathKey)
             return
-        var expectedPlaybackSource = root.playbackSourcesByPath[originalPathKey] || root.library.currentSource
-        if (failedPlaybackSource && String(expectedPlaybackSource) !== String(failedPlaybackSource))
+        if (failedPlaybackSource && root.playbackSource !== String(failedPlaybackSource))
             return
         root.playbackFallbackRequestedPath = originalPathKey
         fileHelper.prepareVideoForPlayback(root.library.currentViewPath, true)
@@ -199,19 +209,17 @@ Column {
         }
     }
 
-    // 视频播放器，由共享库的 currentSource 驱动
+    // 素材库保留原始地址，播放器只加载选定的播放地址。
     MediaPlayer {
         id: player
+        objectName: "videoMediaPlayer"
         autoPlay: false
         // Update the time-aligned segmentation overlay frequently enough to
         // follow individual decoded frames during normal video playback.
         notifyInterval: 16
-        source: {
-            if (!root.library) return ""
-            var originalPath = root.normalizedVideoPath(root.library.currentViewPath)
-            return root.playbackSourcesByPath[originalPath] || root.library.currentSource
-        }
+        source: root.playbackSource
         onSourceChanged: {
+            Qt.callLater(root.prepareCurrentVideo)
             if (root.pendingMasterShot) {
                 root.pendingMasterShot = null
                 root.savingMasterShot = false
@@ -233,16 +241,11 @@ Column {
         }
 
         onStatusChanged: {
-            var currentOriginalKey = root.library
-                    ? root.normalizedVideoPath(root.library.currentViewPath) : ""
-            var expectedPlaybackSource = currentOriginalKey !== ""
-                    ? (root.playbackSourcesByPath[currentOriginalKey] || root.library.currentSource) : ""
-            if (status === MediaPlayer.InvalidMedia && currentOriginalKey !== "" &&
-                    String(expectedPlaybackSource) === String(source))
+            if (!root.library || !root.playbackSource || root.playbackSource !== String(source))
+                return
+            if (status === MediaPlayer.InvalidMedia)
                 root.requestPlaybackFallback(source)
-            if ((status === MediaPlayer.Loaded || status === MediaPlayer.Buffered) &&
-                    !root.playbackPreparing && root.library &&
-                    String(expectedPlaybackSource) === String(source)) {
+            if ((status === MediaPlayer.Loaded || status === MediaPlayer.Buffered) && !root.playbackPreparing) {
                 root.requestTimelineThumbnails()
                 if (root.pendingPlaybackPosition > 0 && player.seekable)
                     player.seek(Math.round(root.pendingPlaybackPosition))
@@ -308,19 +311,20 @@ Column {
             if (root.library.activeHistoryVideoPath.length > 0)
                 root.library.historyViewTab = 1
             player.stop()
-            var hasSource = root.library.currentSource && root.library.currentSource.length > 0
+            var originalSource = root.library.currentSource
+            var hasSource = originalSource.length > 0
             root.pendingSourceAutoPlay = shouldPlay && !root.library.historyLoading && hasSource
+            // 先查上次转码的副本，避免 WMF 先加载原片再异步切换地址。
+            root.loadPlaybackSource(hasSource ? (fileHelper.cachedPlaybackUrl(originalSource) || originalSource) : "")
             if (!root.pendingSourceAutoPlay && hasSource &&
                     !root.library.historyLoading && videoPath.length > 0) {
                 fileHelper.requestVideoPreview(videoPath)
             }
             Qt.callLater(root.playWhenReady)
-            Qt.callLater(root.prepareCurrentVideo)
         }
         function onCurrentViewPathChanged() {
             root.resetVideoZoom()
             newToolPopup.close()
-            Qt.callLater(root.prepareCurrentVideo)
         }
         function onHistoryLoadingChanged() {
             if (!root.library) return
@@ -395,11 +399,7 @@ Column {
             root.pendingSourceAutoPlay = root.pendingSourceAutoPlay || root.playbackRequested ||
                     player.playbackState === MediaPlayer.PlayingState
             root.playbackPreparing = false
-            var playbackSources = {}
-            for (var path in root.playbackSourcesByPath)
-                playbackSources[path] = root.playbackSourcesByPath[path]
-            playbackSources[root.normalizedVideoPath(videoPath)] = playbackUrl
-            root.playbackSourcesByPath = playbackSources
+            root.loadPlaybackSource(playbackUrl)
             if (root.pendingSourceAutoPlay)
                 root.currentFirstFramePreviewUrl = ""
             Qt.callLater(root.playWhenReady)
@@ -637,6 +637,7 @@ Column {
 
                 VideoOutput {
                     id: videoOutput
+                    objectName: "mainVideoOutput"
                     anchors.fill: parent
                     anchors.margins: 4
                     source: player

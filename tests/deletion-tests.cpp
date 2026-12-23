@@ -399,6 +399,113 @@ private slots:
         helper.setImportedVideoPaths({});
     }
 
+    void hevcFirstSelection_data()
+    {
+        QTest::addColumn<QString>("extension");
+        QTest::addColumn<bool>("cached");
+        QTest::addColumn<bool>("fromHistory");
+        QTest::newRow("cached-raw") << QStringLiteral("265") << true << false;
+        QTest::newRow("cached-mp4") << QStringLiteral("mp4") << true << false;
+        QTest::newRow("cached-from-history") << QStringLiteral("265") << true << true;
+        QTest::newRow("uncached-raw") << QStringLiteral("265") << false << false;
+    }
+
+    void hevcFirstSelection()
+    {
+        const QString ffmpeg = qEnvironmentVariable("VIDEOANNOTATION_TEST_FFMPEG",
+                                                     QStandardPaths::findExecutable("ffmpeg"));
+        const QString ffprobe = qEnvironmentVariable("VIDEOANNOTATION_TEST_FFPROBE",
+                                                      QStandardPaths::findExecutable("ffprobe"));
+        if (ffmpeg.isEmpty() || ffprobe.isEmpty())
+            QSKIP("Set VIDEOANNOTATION_TEST_FFMPEG and VIDEOANNOTATION_TEST_FFPROBE for HEVC playback");
+        QFETCH(QString, extension);
+        QFETCH(bool, cached);
+        QFETCH(bool, fromHistory);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString video = directory.filePath(QStringLiteral("首次播放.%1").arg(extension));
+        QCOMPARE(QProcess::execute(ffmpeg, {"-loglevel", "error", "-f", "lavfi", "-i",
+            "testsrc2=s=320x180:r=25:d=4", "-c:v", "libx265", "-preset", "ultrafast",
+            "-x265-params", "log-level=error", "-f", extension == "265" ? "hevc" : "mp4", video}), 0);
+
+        QUrl cachedUrl;
+        if (cached) {
+            FileHelper previousSession;
+            previousSession.setMediaExecutables(ffmpeg, ffprobe);
+            QSignalSpy ready(&previousSession, &FileHelper::videoPlaybackReady);
+            previousSession.prepareVideoForPlayback(video, false);
+            QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 10000);
+            cachedUrl = ready.first().at(1).toUrl();
+            QVERIFY(QFileInfo(cachedUrl.toLocalFile()).size() > 0);
+        }
+
+        MasterShotTestFileHelper helper;
+        helper.snapshotDirectory = directory.path();
+        helper.setMediaExecutables(ffmpeg, ffprobe);
+        helper.setImportedVideoPaths({video});
+        InferenceController controller;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("fileHelper", &helper);
+        engine.rootContext()->setContextProperty("inferenceController", &controller);
+        engine.rootContext()->setContextProperty("appFontFamily", QStringLiteral("Microsoft YaHei"));
+        QQmlComponent component(&engine, QUrl("qrc:/qml/main.qml"));
+        QScopedPointer<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        auto *library = root->findChild<QObject *>("videoLibrary");
+        auto *cards = root->findChild<QObject *>("videoItemsRepeater");
+        auto *player = root->findChild<QObject *>("videoMediaPlayer");
+        auto *output = root->findChild<QQuickItem *>("mainVideoOutput");
+        QVERIFY(window && library && cards && player && output);
+        if (qEnvironmentVariableIsSet("VIDEOANNOTATION_TEST_NATIVE_PLATFORM"))
+            window->setOpacity(0);
+        window->resize(1280, 800);
+        QQuickItem *card = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(cards, "itemAt", Q_RETURN_ARG(QQuickItem *, card), Q_ARG(int, 0)));
+        QVERIFY(card);
+        QSignalSpy rendered(window, &QQuickWindow::frameSwapped);
+        window->update();
+        QTRY_VERIFY(!rendered.isEmpty());
+        QCOMPARE(library->property("currentIndex").toInt(), -1);
+        if (fromHistory) {
+            const QString other = directory.filePath(QStringLiteral("other.mp4"));
+            QVERIFY(QFile::copy(cachedUrl.toLocalFile(), other));
+            library->setProperty("activeHistoryVideoPath", other);
+            QTRY_VERIFY(player->property("duration").toInt() > 0);
+            QCOMPARE(player->property("source").toUrl(), QUrl::fromLocalFile(other));
+        }
+        QSignalSpy sources(player, SIGNAL(sourceChanged()));
+        QVERIFY(sources.isValid());
+        QSignalSpy preparing(&helper, &FileHelper::videoPlaybackPreparing);
+        QSignalSpy failed(&helper, &FileHelper::videoPlaybackFailed);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          card->mapToScene(card->boundingRect().center()).toPoint());
+        QCOMPARE(library->property("currentViewPath").toString(), video);
+        if (cached) {
+            QTRY_VERIFY(!player->property("source").toUrl().isEmpty());
+            QCOMPARE(player->property("source").toUrl(), cachedUrl);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(player->property("playbackState").toInt() == 1 &&
+                                 player->property("position").toInt() > 200, 10000);
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.value(0).value(1).toString()));
+        QCOMPARE(preparing.count(), cached ? 0 : 1);
+        if (cached && !fromHistory) QCOMPARE(sources.count(), 1);
+        QVERIFY(player->property("source").toUrl() != QUrl::fromLocalFile(video));
+        if (qEnvironmentVariableIsSet("VIDEOANNOTATION_TEST_NATIVE_PLATFORM")) {
+            QTRY_VERIFY(!output->property("sourceRect").toRectF().isEmpty());
+            const auto first = output->grabToImage(QSize(160, 90));
+            QVERIFY(first);
+            QTRY_VERIFY(!first->image().isNull());
+            QTest::qWait(300);
+            const auto second = output->grabToImage(QSize(160, 90));
+            QVERIFY(second);
+            QTRY_VERIFY(!second->image().isNull());
+            QVERIFY(first->image() != second->image());
+        }
+        QVERIFY(QMetaObject::invokeMethod(library, "removeAll"));
+        QTRY_COMPARE(player->property("status").toInt(), 1); // NoMedia
+    }
+
     void masterClipPreviewAndPlayback()
     {
         const QString ffmpeg = qEnvironmentVariable("VIDEOANNOTATION_TEST_FFMPEG",

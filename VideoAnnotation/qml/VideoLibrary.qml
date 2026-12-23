@@ -639,10 +639,11 @@ QtObject {
         historyLoading = false
         playbackOnSelection = shouldPlay === undefined ? true : !!shouldPlay
         activeAnalysisPath = ""
-        activeHistoryVideoPath = ""
         activeHistoryResultDirectory = ""
         historyViewTab = 1
+        // 从历史记录返回时先选中素材，避免中间的空地址消耗自动播放请求。
         currentIndex = idx
+        activeHistoryVideoPath = ""
         activeFrameIndex = 0
         activePositionMs = 0
     }

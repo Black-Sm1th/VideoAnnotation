@@ -41,6 +41,7 @@ public:
     Q_INVOKABLE void requestVideoPreview(const QString &path, bool background = false);
     Q_INVOKABLE void requestTimelineThumbnails(const QString &path, qint64 durationMs);
     Q_INVOKABLE void saveMasterClip(const QString &videoPath, const QUrl &source, qint64 startMs, qint64 endMs);
+    Q_INVOKABLE QString cachedPlaybackUrl(const QUrl &source) const;
     Q_INVOKABLE void prepareVideoForPlayback(const QString &path, bool reportErrors);
     Q_INVOKABLE QString loadUserAnnotations(const QString &videoPath) const;
     Q_INVOKABLE bool saveUserAnnotations(const QString &videoPath, const QString &annotationsJson) const;
